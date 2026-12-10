@@ -26,6 +26,7 @@ DATA = Path("/var/lib/dwellir-juju-access-broker")
 LOGDIR = Path("/var/log/dwellir-juju-access-broker")
 TOKEN = DATA / "secrets/operator.token"
 PROFILE = Path("/home/access-broker/.local/share/juju/broker")
+JUJU_BIN = Path("/snap/juju/current/bin/juju")
 UNIT = Path(f"/etc/systemd/system/{SERVICE}.service")
 WHEEL_RE = re.compile(r"[A-Za-z0-9_.+-]+\.whl\Z")
 BROKER_WHEEL_RE = re.compile(r"dwellir_juju_access_broker-[A-Za-z0-9_.+-]+\.whl\Z")
@@ -155,7 +156,7 @@ def render_config(
         f"port = {port}\n"
         f"database = {json.dumps(str(DATA / 'broker.sqlite3'))}\n"
         f"audit_log = {json.dumps(str(LOGDIR / 'audit.jsonl'))}\n"
-        f"juju_bin = {json.dumps('/snap/bin/juju')}\n"
+        f"juju_bin = {json.dumps(str(JUJU_BIN))}\n"
         f"resource_url = {json.dumps(resource_url)}\n"
         "reconcile_seconds = 30\n\n"
         f"[controllers.{controller}]\n"
@@ -209,6 +210,8 @@ def prepare_host() -> None:
         run(["useradd", "--system", "--create-home", "--home-dir", "/home/access-broker", USER])
     if not Path("/snap/bin/juju").exists():
         run(["snap", "install", "juju", "--channel=3.6/stable"])
+    if not JUJU_BIN.exists():
+        raise RuntimeError("Juju binary is missing from the installed snap")
     if not Path("/usr/bin/python3.12").exists():
         raise RuntimeError("Ubuntu 24.04 Python 3.12 is required")
     ROOT.mkdir(parents=True, exist_ok=True)
@@ -224,6 +227,7 @@ def prepare_host() -> None:
     os.chmod(DATA / "secrets", 0o700)
     os.chown(DATA / "secrets", identity.pw_uid, identity.pw_gid)
     PROFILE.mkdir(parents=True, exist_ok=True)
+    os.chown(PROFILE.parent, identity.pw_uid, identity.pw_gid)
     os.chmod(PROFILE, 0o700)
     os.chown(PROFILE, identity.pw_uid, identity.pw_gid)
     if not (VENV / "bin/pip").exists():
@@ -260,12 +264,25 @@ def install_wheel(wheel: Path, digest: str, *, force: bool = False) -> bool:
 def login(controller: str, username: str, password: str) -> None:
     """Refresh the isolated Juju login using stdin, not command arguments."""
     result = subprocess.run(
-        ["runuser", "-u", USER, "--", "/snap/bin/juju", "login", "-c", controller, "-u", username],
+        [
+            "runuser",
+            "-u",
+            USER,
+            "--",
+            str(JUJU_BIN),
+            "login",
+            "-c",
+            controller,
+            "-u",
+            username,
+            "--no-prompt",
+        ],
         input=password + "\n",
         text=True,
         capture_output=True,
         timeout=120,
         env={**os.environ, "JUJU_DATA": str(PROFILE)},
+        cwd=PROFILE,
     )
     if result.returncode:
         raise RuntimeError("Broker controller login failed; check the Juju secret and controller")

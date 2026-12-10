@@ -5,6 +5,8 @@ Ubuntu 24.04 amd64. Build the broker resource from a clean, reviewed source
 revision with a committed `uv.lock`. Set `BROKER_SOURCE` to the checkout path;
 do not assume a sibling layout. The build downloads hash-checked runtime
 wheels and verifies an offline install before archiving the resource.
+On the unit, the broker runs the Juju binary from the installed snap directly
+under its own OS user; the snap launcher cannot run through `runuser` there.
 CI builds from the broker commit in `broker-revision.txt`; update that file
 after reviewing a new broker commit. The builder archives committed source,
 so local untracked files cannot enter the published wheel.

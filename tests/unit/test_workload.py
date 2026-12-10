@@ -1,6 +1,7 @@
 """Pure policy and secret-boundary checks."""
 
 import io
+import subprocess
 import tarfile
 import tomllib
 
@@ -48,6 +49,7 @@ def test_render_blocks_server_override() -> None:
     assert config["subjects"][0]["deny_users"] == ["break-glass"]
     assert host_uuid in config["blacklist"]["uuids"]
     assert config["server"]["audit_log"] == str(workload.LOGDIR / "audit.jsonl")
+    assert config["server"]["juju_bin"] == str(workload.JUJU_BIN)
     with pytest.raises(ValueError, match="only blacklist"):
         workload.render_config(
             "example-controller",
@@ -103,6 +105,24 @@ def test_resource_rejects_extra_files_and_paths(tmp_path, monkeypatch) -> None:
         tar.addfile(item, io.BytesIO(data))
     with pytest.raises(ValueError, match="flat wheelhouse"):
         workload.extract_wheel(archive)
+
+
+def test_login_uses_broker_profile_and_direct_juju_binary(tmp_path, monkeypatch) -> None:
+    calls = []
+
+    def fake_run(argv, **kwargs):
+        calls.append((argv, kwargs))
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    monkeypatch.setattr(workload, "PROFILE", tmp_path)
+    monkeypatch.setattr(workload.subprocess, "run", fake_run)
+    workload.login("example-controller", "access-broker", "example-password")
+
+    argv, options = calls[0]
+    assert argv[:5] == ["runuser", "-u", "access-broker", "--", str(workload.JUJU_BIN)]
+    assert argv[-1] == "--no-prompt"
+    assert options["cwd"] == tmp_path
+    assert options["env"]["JUJU_DATA"] == str(tmp_path)
 
 
 def test_resource_extracts_one_wheel(tmp_path, monkeypatch) -> None:
