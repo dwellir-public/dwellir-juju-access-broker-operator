@@ -1,0 +1,214 @@
+"""Juju machine operator for the Dwellir Juju Access Broker."""
+
+from __future__ import annotations
+
+import json
+import logging
+import time
+from pathlib import Path
+from uuid import uuid4
+
+import ops
+from ops.framework import StoredState
+
+import workload
+
+logger = logging.getLogger(__name__)
+
+
+class AccessBrokerCharm(ops.CharmBase):
+    """Install the broker and expose policy-bound Juju operator actions."""
+
+    _stored = StoredState()
+
+    def __init__(self, framework: ops.Framework):
+        super().__init__(framework)
+        self._stored.set_default(pending_refresh=False)
+        framework.observe(self.on.install, self._on_install)
+        framework.observe(self.on.config_changed, self._on_config_changed)
+        framework.observe(self.on.start, self._on_config_changed)
+        framework.observe(self.on.secret_changed, self._on_secret_changed)
+        framework.observe(self.on.upgrade_charm, self._on_upgrade_charm)
+        framework.observe(self.on.update_status, self._on_update_status)
+        framework.observe(self.on.request_access_action, self._request_access)
+        framework.observe(self.on.renew_access_action, self._renew_access)
+        framework.observe(self.on.release_access_action, self._release_access)
+        framework.observe(self.on.list_leases_action, self._list_leases)
+        framework.observe(self.on.diagnose_action, self._diagnose)
+        framework.observe(self.on.apply_workload_action, self._apply_workload)
+
+    def _on_install(self, _: ops.InstallEvent) -> None:
+        try:
+            workload.prepare_host()
+        except (OSError, RuntimeError) as exc:
+            logger.exception("Broker host preparation failed")
+            self.unit.status = ops.BlockedStatus(str(exc))
+
+    def _on_upgrade_charm(self, _: ops.UpgradeCharmEvent) -> None:
+        self._stored.pending_refresh = True
+        logger.warning("Charm refreshed; use apply-workload action to apply pending broker changes")
+        self.unit.status = ops.MaintenanceStatus("Charm refreshed; run apply-workload")
+
+    def _on_config_changed(self, _: ops.EventBase) -> None:
+        if self._stored.pending_refresh:
+            self.unit.status = ops.MaintenanceStatus("Charm refreshed; run apply-workload")
+            return
+        self._reconcile()
+
+    def _on_secret_changed(self, _: ops.SecretChangedEvent) -> None:
+        if self._stored.pending_refresh:
+            self.unit.status = ops.MaintenanceStatus("Charm refreshed; run apply-workload")
+            return
+        self._reconcile()
+
+    def _apply_workload(self, event: ops.ActionEvent) -> None:
+        self._stored.pending_refresh = False
+        self._reconcile()
+        if isinstance(self.unit.status, ops.ActiveStatus):
+            event.set_results({"status": "applied"})
+        else:
+            self._stored.pending_refresh = True
+            event.fail(self.unit.status.message)
+
+    def _reconcile(self) -> None:
+        """Validate inputs, install the package, refresh login and start service."""
+        controller = str(self.config["controller-name"])
+        secret_id = str(self.config["controller-auth-secret"])
+        policy = str(self.config["policy"])
+        subject = str(self.config["operator-subject"])
+        port = int(self.config["listen-port"])
+        if not (controller and secret_id and policy and subject):
+            self.unit.status = ops.BlockedStatus(
+                "Set controller-name, controller-auth-secret, policy and operator-subject"
+            )
+            return
+        try:
+            auth = self.model.get_secret(id=secret_id).get_content(refresh=True)
+            username, password, controllers_yaml = workload.validate_auth(auth, controller)
+            config = workload.render_config(
+                controller,
+                username,
+                policy,
+                subject,
+                port,
+                self.model.uuid,
+                str(self.config["resource-url"]),
+            )
+            resource = self.model.resources.fetch("broker-package")
+            if not resource:
+                raise ValueError("broker-package resource is required")
+            workload.prepare_host()
+            wheel, digest = workload.extract_wheel(Path(resource))
+            workload.install_wheel(wheel, digest, force=not workload.healthy(port))
+            workload.write_private(workload.PROFILE / "controllers.yaml", controllers_yaml)
+            workload.write_private(workload.DATA / "secrets/controller.password", password + "\n")
+            workload.login(controller, username, password)
+            subject_file = workload.DATA / "operator-subject"
+            if subject_file.exists() and subject_file.read_text().strip() != subject:
+                raise ValueError("operator-subject cannot change without a key rotation")
+            candidate = workload.CONFIG.with_suffix(".candidate")
+            changed = not workload.CONFIG.exists() or workload.CONFIG.read_text() != config
+            workload.write_private(candidate, config)
+            validate = (
+                "from pathlib import Path; "
+                "from dwellir_juju_access_broker.config import load_config; "
+                "import sys; load_config(Path(sys.argv[1]))"
+            )
+            workload.run(
+                [
+                    str(workload.VENV / "bin/python"),
+                    "-c",
+                    validate,
+                    str(candidate),
+                ],
+                user=workload.USER,
+            )
+            if changed:
+                candidate.replace(workload.CONFIG)
+            else:
+                candidate.unlink()
+            workload.broker_cli("init-db")
+            workload.ensure_operator_key(subject)
+            workload.write_private(subject_file, subject + "\n")
+            workload.install_unit()
+            if changed or not workload.healthy(port):
+                workload.run(["systemctl", "restart", workload.SERVICE])
+            for _ in range(10):
+                if workload.healthy(port):
+                    break
+                time.sleep(1)
+            if not workload.healthy(port):
+                self.unit.status = ops.WaitingStatus("Broker starting or reconciliation unhealthy")
+                return
+            self.unit.status = ops.ActiveStatus("Broker healthy on loopback")
+        except (ops.ModelError, OSError, RuntimeError, ValueError, KeyError) as exc:
+            logger.exception("Broker reconciliation failed")
+            self.unit.status = ops.BlockedStatus(str(exc)[:160])
+
+    def _on_update_status(self, _: ops.UpdateStatusEvent) -> None:
+        if self._stored.pending_refresh:
+            self.unit.status = ops.MaintenanceStatus("Charm refreshed; run apply-workload")
+        elif workload.healthy(int(self.config["listen-port"])):
+            self.unit.status = ops.ActiveStatus("Broker healthy on loopback")
+        elif isinstance(self.unit.status, ops.ActiveStatus):
+            self.unit.status = ops.WaitingStatus("Broker unavailable or reconciliation unhealthy")
+
+    def _tool_action(self, event: ops.ActionEvent, tool: str, arguments: dict) -> None:
+        if not isinstance(self.unit.status, ops.ActiveStatus):
+            event.fail("Broker is not healthy")
+            return
+        try:
+            result = workload.call_tool(tool, arguments, int(self.config["listen-port"]))
+            event.set_results({"result": json.dumps(result, sort_keys=True)})
+        except (OSError, RuntimeError, ValueError, KeyError) as exc:
+            event.fail(str(exc)[:200])
+
+    def _request_access(self, event: ops.ActionEvent) -> None:
+        params = event.params
+        self._tool_action(
+            event,
+            "request_access",
+            {
+                "controller": params["controller"],
+                "recipient_user": params["recipient-user"],
+                "model": params["model"],
+                "role": params["role"],
+                "ttl": params["ttl"],
+                "reason": params["reason"],
+                "request_id": params.get("request-id") or uuid4().hex,
+            },
+        )
+
+    def _renew_access(self, event: ops.ActionEvent) -> None:
+        self._tool_action(
+            event,
+            "renew_access",
+            {"lease_id": event.params["lease-id"], "ttl": event.params["ttl"]},
+        )
+
+    def _release_access(self, event: ops.ActionEvent) -> None:
+        self._tool_action(event, "release_access", {"lease_id": event.params["lease-id"]})
+
+    def _list_leases(self, event: ops.ActionEvent) -> None:
+        self._tool_action(event, "my_leases", {})
+
+    def _diagnose(self, event: ops.ActionEvent) -> None:
+        """Return service and broker diagnostics even when the unit is degraded."""
+        port = int(self.config["listen-port"])
+        result: dict = {
+            "service": workload.service_state(),
+            "health_endpoint": "ok" if workload.healthy(port) else "degraded",
+        }
+        try:
+            result["broker"] = workload.call_tool(
+                "diagnostics",
+                {"controller": event.params.get("controller"), "model": event.params.get("model")},
+                port,
+            )
+        except (OSError, RuntimeError, ValueError, KeyError) as exc:
+            result["broker_error"] = str(exc)[:200]
+        event.set_results({"result": json.dumps(result, sort_keys=True)})
+
+
+if __name__ == "__main__":
+    ops.main(AccessBrokerCharm)

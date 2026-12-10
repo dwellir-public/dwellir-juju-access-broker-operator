@@ -1,0 +1,27 @@
+[project]
+name = "dwellir-juju-access-broker-operator"
+version = "0.1.0"
+license = "Apache-2.0"
+requires-python = ">=3.12"
+dependencies = ["ops>=3,<4", "PyYAML>=6,<7"]
+
+[dependency-groups]
+unit = ["ops[testing]", "pytest>=8"]
+integration = ["jubilant>=1", "pytest>=8"]
+lint = ["ruff>=0.15"]
+dev = ["ops[testing]", "pytest>=8", "jubilant>=1", "ruff>=0.15", "tox>=4", "tox-uv>=1"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "S"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["S101"]  # pytest assertions
+"scripts/build_resource.py" = ["S603", "S607"]  # fixed build commands, no shell
+"src/workload.py" = ["S310", "S603", "S607"]  # fixed loopback URL and argv commands
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]

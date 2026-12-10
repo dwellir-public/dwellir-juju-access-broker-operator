@@ -1,0 +1,100 @@
+type: charm
+name: dwellir-juju-access-broker
+title: Dwellir Juju Access Broker
+summary: Policy-bound, expiring Juju model grants through an MCP broker.
+description: |
+  Runs the Dwellir Juju Access Broker with an isolated controller login.
+  Controller credentials come from a Juju secret. Operator actions call the
+  local broker through a policy-bound key without exposing that key.
+base: ubuntu@24.04
+platforms:
+  amd64:
+parts:
+  charm:
+    plugin: uv
+    source: .
+    build-snaps:
+      - astral-uv
+resources:
+  broker-package:
+    type: file
+    filename: broker-package.tar.gz
+    description: Tar archive containing the pinned broker wheel and locked dependencies.
+config:
+  options:
+    controller-name:
+      type: string
+      default: ""
+      description: Exact alias of the controller registered in the secret.
+    controller-auth-secret:
+      type: secret
+      default: ""
+      description: Secret ID with username, password and controllers-yaml keys.
+    policy:
+      type: string
+      default: ""
+      description: Broker TOML policy with blacklist and subjects only.
+    operator-subject:
+      type: string
+      default: ""
+      description: Policy subject used by Juju actions; its key remains on the unit.
+    listen-port:
+      type: int
+      default: 8765
+      description: Loopback port for the broker MCP endpoint.
+    resource-url:
+      type: string
+      default: ""
+      description: Private HTTPS URL ending in /mcp for remote clients; empty uses loopback.
+actions:
+  request-access:
+    description: Request a policy-bound model grant for one named Juju user.
+    params:
+      controller:
+        type: string
+        description: Registered controller alias.
+      recipient-user:
+        type: string
+        description: Existing controller user who receives the model grant.
+      model:
+        type: string
+        description: Owner/model on that controller.
+      role:
+        type: string
+        enum: [read, write, admin]
+        description: Model permission.
+      ttl:
+        type: string
+        default: 5m
+        description: Lease duration, for example 30s, 5m, 2h or 1d.
+      reason:
+        type: string
+        description: Reason recorded in broker audit log.
+      request-id:
+        type: string
+        description: Idempotency key; generated when omitted.
+    required: [controller, recipient-user, model, role, reason]
+  renew-access:
+    description: Renew an existing lease owned by the operator subject.
+    params:
+      lease-id: {type: string}
+      ttl: {type: string}
+    required: [lease-id, ttl]
+  release-access:
+    description: Release an existing lease owned by the operator subject.
+    params:
+      lease-id: {type: string}
+    required: [lease-id]
+  list-leases:
+    description: List leases owned by the operator subject.
+  diagnose:
+    description: Inspect broker service, controller access and optional target model access.
+    params:
+      controller:
+        type: string
+        description: Controller alias to check; all policy controllers when omitted.
+      model:
+        type: string
+        description: Exact owner/model to check; requires controller.
+  apply-workload:
+    description: Apply a pending broker resource or configuration change after charm refresh.

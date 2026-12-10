@@ -1,0 +1,171 @@
+# Dwellir Juju Access Broker operator
+
+This Ubuntu 24.04 machine charm runs the
+[Dwellir Juju Access Broker](https://github.com/dwellir-public/dwellir-juju-access-broker).
+It stores a dedicated controller login in private files, starts the broker on
+loopback, and exposes policy-bound Juju actions for model access leases.
+
+## Deploy
+
+Build the charm and broker resource as described in [DEVELOPING.md](DEVELOPING.md).
+Deploy to a dedicated model. The broker controller user needs `superuser` on
+the target controller; it needs no separate target model grant. Create a
+model-owned Juju secret containing:
+
+| Key | Value |
+| --- | --- |
+| `username` | Broker's controller user, for example `access-broker` |
+| `password` | Controller password |
+| `controllers-yaml` | Minimal `controllers.yaml` with only the target controller |
+
+Supply the password as a file, not a command argument. Replace the example
+controller, model, and file paths below. Give the secret only to this charm.
+
+```bash
+MODEL=example-controller:operator/broker-host
+juju add-secret -m "$MODEL" broker-account \
+  username=access-broker \
+  password#file=/private/path/controller.password \
+  controllers-yaml#file=/private/path/controllers.yaml
+```
+
+Edit [policy.toml](policy.toml) to name real recipients and exact eligible
+models. The example grants only `read` for at most five minutes on one model.
+The charm adds its hosting model UUID to the deny list; the broker also denies
+the controller model. The `policy` option starts empty and must be supplied.
+
+```bash
+juju deploy -m "$MODEL" ./dwellir-juju-access-broker_amd64.charm \
+  --resource broker-package=./.runtime/broker-package.tar.gz \
+  --config controller-name=example-controller \
+  --config controller-auth-secret=SECRET_ID \
+  --config operator-subject=operator \
+  --config policy="$(cat policy.toml)"
+juju grant-secret -m "$MODEL" broker-account dwellir-juju-access-broker
+juju status -m "$MODEL"
+```
+
+Replace `SECRET_ID` with the URI returned by `juju add-secret`. The charm
+creates an operator key on the unit; it never returns that key through Juju.
+Restrict action access to trusted operators of the hosting model. All actions
+share one broker subject, so Juju action history is needed to identify the
+individual invoker.
+
+## Issue MCP access to an operator
+
+The broker's local administrative CLI creates and revokes API keys. Remote MCP
+clients can request model leases with a key; they cannot mint more keys. Add a
+`[[subjects]]` entry to the policy for the operator's permitted Juju users,
+controllers, models, roles, and maximum TTL. Give each operator or agent its
+own named key. Several keys may use one subject when they need identical
+permissions; a separate subject allows a narrower policy.
+
+For example, add this subject to a reviewed copy of `policy.toml` and apply
+it before creating the key:
+
+```toml
+[[subjects]]
+name = "operator-alice"
+allow_users = ["alice@external"]
+deny_users = []
+controllers = ["example-controller"]
+model_patterns = ["example-controller:operator/example-model"]
+roles = ["read"]
+max_ttl_seconds = 300
+allow_forever = false
+```
+
+```bash
+MODEL=example-controller:operator/broker-host
+juju config -m "$MODEL" dwellir-juju-access-broker policy=@policy.toml
+```
+
+After a private HTTPS proxy forwards `/mcp` to the unit's loopback port, set
+the advertised URL. Keep the proxy private and require the broker bearer key.
+The charm continues to listen only on `127.0.0.1`.
+
+```bash
+MODEL=example-controller:operator/broker-host
+UNIT=dwellir-juju-access-broker/0
+MCP_URL=https://broker.example.ts.net/mcp
+juju config -m "$MODEL" dwellir-juju-access-broker resource-url="$MCP_URL"
+```
+
+Create a key on the unit. Its name must be unique among active keys; the
+command prints its ID and file path, not its bearer value. The subject must
+already exist in the applied policy.
+
+```bash
+KEY_FILE=/var/lib/dwellir-juju-access-broker/secrets/alice-laptop.token
+juju ssh -m "$MODEL" "$UNIT" \
+  "sudo -u access-broker -H /opt/dwellir-juju-access-broker/.venv/bin/dwellir-juju-access-broker --config /etc/dwellir-juju-access-broker/config.toml create-key --subject operator-alice --name alice-laptop --output $KEY_FILE"
+install -d -m 700 "$HOME/.config/juju-access-broker"
+(umask 077; juju ssh --pty=false -m "$MODEL" "$UNIT" "sudo cat $KEY_FILE" \
+  > "$HOME/.config/juju-access-broker/alice-laptop.token")
+juju ssh -m "$MODEL" "$UNIT" "sudo -u access-broker unlink $KEY_FILE"
+```
+
+Deliver the local owner-only token file to the operator through a secret
+manager. They can then use the [broker client](https://github.com/dwellir-public/dwellir-juju-access-broker#use-the-client)
+against `MCP_URL`, or configure an MCP client with the same HTTPS URL and
+`Authorization: Bearer <key>`. Do not paste the key into a Juju action,
+configuration, issue, or chat.
+
+```bash
+dwellir-juju-access-broker-client --url "$MCP_URL" \
+  --token-file "$HOME/.config/juju-access-broker/alice-laptop.token" diagnose
+```
+
+List key metadata on the unit to find an ID and check use. The output shows
+name, subject, creation, last successful authentication, and revocation time
+in UTC; it does not show bearer values or hashes. Older keys appear as
+`legacy-<key-id>`.
+
+```bash
+juju ssh -m "$MODEL" "$UNIT" \
+  'sudo -u access-broker -H /opt/dwellir-juju-access-broker/.venv/bin/dwellir-juju-access-broker --config /etc/dwellir-juju-access-broker/config.toml list-keys'
+```
+
+To revoke a key, stop the broker, run `revoke-key --key-id KEY_ID` as the
+`access-broker` OS user, then start the service. This prevents a request from
+overlapping revocation. The command marks that key's leases for release and
+reconciles them before returning. If the controller is unavailable, inspect
+`diagnose` and the audit log until cleanup succeeds. Never distribute the
+charm's own `charm-operator` key.
+
+```bash
+juju ssh -m "$MODEL" "$UNIT" 'sudo systemctl stop dwellir-juju-access-broker'
+juju ssh -m "$MODEL" "$UNIT" \
+  'sudo -u access-broker -H /opt/dwellir-juju-access-broker/.venv/bin/dwellir-juju-access-broker --config /etc/dwellir-juju-access-broker/config.toml revoke-key --key-id KEY_ID'
+juju ssh -m "$MODEL" "$UNIT" 'sudo systemctl start dwellir-juju-access-broker'
+```
+
+Run the final `start` command even if revocation reports an error.
+
+## Operator actions
+
+```bash
+juju run -m "$MODEL" dwellir-juju-access-broker/0 request-access \
+  controller=example-controller recipient-user=example-user \
+  model=operator/example-model role=read ttl=3m \
+  reason='Investigate service issue'
+juju run -m "$MODEL" dwellir-juju-access-broker/0 list-leases
+juju run -m "$MODEL" dwellir-juju-access-broker/0 diagnose \
+  controller=example-controller model=operator/example-model
+juju run -m "$MODEL" dwellir-juju-access-broker/0 release-access \
+  lease-id=LEASE_ID
+```
+
+`ttl` accepts positive whole durations such as `30s`, `5m`, `2h`, and `1d`.
+The action result contains the lease ID and state. Releasing verifies Juju
+revocation. Expiry is checked on the next broker sweep and can be delayed by a
+controller outage; monitor `/healthz` and keep a manual revoke procedure.
+
+The private audit logfile is
+`/var/log/dwellir-juju-access-broker/audit.jsonl`; SQLite remains authoritative.
+The `diagnose` action reports service, controller, model, lease and audit health.
+After a charm refresh, run `apply-workload` to install the new broker resource.
+Release active leases before removing the application, and back up the private
+SQLite database. See [POLICY.md](POLICY.md) and [SECURITY.md](SECURITY.md).
+
+Licensed under [Apache-2.0](LICENSE).
