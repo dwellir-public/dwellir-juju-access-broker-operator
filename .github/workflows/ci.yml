@@ -29,7 +29,7 @@ jobs:
       - run: sudo charmcraft pack --destructive-mode
       - run: mkdir -p dist && cp ./*.charm dist/
       - run: cd dist && sha256sum ./*.charm > SHA256SUMS
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@v7
         with:
           name: broker-charm
           path: dist/
