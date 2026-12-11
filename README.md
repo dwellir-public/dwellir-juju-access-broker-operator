@@ -1,8 +1,10 @@
 # Dwellir Juju Access Broker operator
 
+For an existing deployment, see [Add a controller](ADDING_CONTROLLERS.md).
+
 This Ubuntu 24.04 machine charm runs the
 [Dwellir Juju Access Broker](https://github.com/dwellir-public/dwellir-juju-access-broker).
-It stores a dedicated controller login in private files, starts the broker on
+It stores dedicated controller logins in private files, starts the broker on
 loopback, and exposes policy-bound Juju actions for model access leases.
 
 ## Deploy

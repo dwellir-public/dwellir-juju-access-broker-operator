@@ -25,6 +25,10 @@ config:
       type: secret
       default: ""
       description: Secret ID with username, password and controllers-yaml keys.
+    additional-controller-auth-secrets:
+      type: string
+      default: "{}"
+      description: JSON map of additional controller aliases to Juju secret IDs.
     policy:
       type: string
       default: ""

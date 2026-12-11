@@ -123,6 +123,36 @@ def validate_auth(content: dict[str, str], controller: str) -> tuple[str, str, s
     return username, password, controllers_yaml
 
 
+def additional_secrets(value: str, primary: str) -> dict[str, str]:
+    """Parse secret references for controllers beyond the first one."""
+    try:
+        parsed = json.loads(value)
+    except json.JSONDecodeError as exc:
+        raise ValueError("additional-controller-auth-secrets must be a JSON object") from exc
+    if not isinstance(parsed, dict):
+        raise ValueError("additional-controller-auth-secrets must be a JSON object")
+    for controller, secret_id in parsed.items():
+        if (
+            not isinstance(controller, str)
+            or not NAME_RE.fullmatch(controller)
+            or controller == primary
+            or not isinstance(secret_id, str)
+            or not re.fullmatch(r"secret:[A-Za-z0-9]+", secret_id)
+        ):
+            raise ValueError("Additional controllers need distinct names and Juju secret IDs")
+    return parsed
+
+
+def controller_paths(controller: str, primary: str) -> tuple[Path, Path]:
+    """Keep the first controller's paths stable and isolate every new client."""
+    if controller == primary:
+        return PROFILE, DATA / "secrets/controller.password"
+    return (
+        PROFILE.parent / f"broker-{controller}",
+        DATA / f"secrets/controller-{controller}.password",
+    )
+
+
 def _toml_value(value: object) -> str:
     """Render the scalar and string-array values allowed in a broker policy."""
     if type(value) in {str, int, bool}:
@@ -140,6 +170,7 @@ def render_config(
     port: int,
     host_model_uuid: str,
     resource_url: str = "",
+    additional_controllers: dict[str, str] | None = None,
 ) -> str:
     """Render a constrained broker config from secret-free charm options."""
     if not isinstance(port, int) or not 1 <= port <= 65535:
@@ -198,11 +229,18 @@ def render_config(
         f"juju_bin = {json.dumps(str(JUJU_BIN))}\n"
         f"resource_url = {json.dumps(resource_url)}\n"
         "reconcile_seconds = 30\n\n"
-        f"[controllers.{controller}]\n"
-        f"juju_data = {json.dumps(str(PROFILE))}\n"
-        f"password_file = {json.dumps(str(DATA / 'secrets/controller.password'))}\n"
-        f"login_user = {json.dumps(username)}\n\n"
     )
+    clients = {controller: username, **(additional_controllers or {})}
+    for name, login_user in clients.items():
+        if not NAME_RE.fullmatch(name) or not NAME_RE.fullmatch(login_user):
+            raise ValueError("Invalid controller or login user")
+        profile, password_file = controller_paths(name, controller)
+        header += (
+            f"[controllers.{json.dumps(name)}]\n"
+            f"juju_data = {json.dumps(str(profile))}\n"
+            f"password_file = {json.dumps(str(password_file))}\n"
+            f"login_user = {json.dumps(login_user)}\n\n"
+        )
     return header + "\n".join(rendered_policy) + "\n"
 
 
@@ -317,8 +355,9 @@ def install_pypi(version: str, port: int, *, force: bool = False) -> bool:
     return True
 
 
-def login(controller: str, username: str, password: str) -> None:
+def login(controller: str, username: str, password: str, profile: Path | None = None) -> None:
     """Refresh the isolated Juju login using stdin, not command arguments."""
+    profile = profile or PROFILE
     result = subprocess.run(
         [
             "runuser",
@@ -337,8 +376,8 @@ def login(controller: str, username: str, password: str) -> None:
         text=True,
         capture_output=True,
         timeout=120,
-        env={**os.environ, "JUJU_DATA": str(PROFILE)},
-        cwd=PROFILE,
+        env={**os.environ, "JUJU_DATA": str(profile)},
+        cwd=profile,
     )
     if result.returncode:
         raise RuntimeError("Broker controller login failed; check the Juju secret and controller")

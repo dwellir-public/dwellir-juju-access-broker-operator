@@ -83,8 +83,14 @@ class AccessBrokerCharm(ops.CharmBase):
             )
             return False
         try:
-            auth = self.model.get_secret(id=secret_id).get_content(refresh=True)
-            username, password, controllers_yaml = workload.validate_auth(auth, controller)
+            additional = workload.additional_secrets(
+                str(self.config["additional-controller-auth-secrets"]), controller
+            )
+            credentials = []
+            for name, auth_secret in [(controller, secret_id), *sorted(additional.items())]:
+                auth = self.model.get_secret(id=auth_secret).get_content(refresh=True)
+                credentials.append((name, *workload.validate_auth(auth, name)))
+            username = credentials[0][1]
             config = workload.render_config(
                 controller,
                 username,
@@ -93,6 +99,7 @@ class AccessBrokerCharm(ops.CharmBase):
                 port,
                 self.model.uuid,
                 str(self.config["resource-url"]),
+                {name: login_user for name, login_user, _, _ in credentials[1:]},
             )
             workload.prepare_host()
             requested_version = str(self.config["workload-version"]).strip()
@@ -105,9 +112,11 @@ class AccessBrokerCharm(ops.CharmBase):
                 logger.warning("Latest broker upgrade failed: %s", exc)
                 self.unit.status = ops.ActiveStatus("Broker healthy; latest upgrade failed")
                 return False
-            workload.write_private(workload.PROFILE / "controllers.yaml", controllers_yaml)
-            workload.write_private(workload.DATA / "secrets/controller.password", password + "\n")
-            workload.login(controller, username, password)
+            for name, login_user, password, controllers_yaml in credentials:
+                profile, password_file = workload.controller_paths(name, controller)
+                workload.write_private(profile / "controllers.yaml", controllers_yaml)
+                workload.write_private(password_file, password + "\n")
+                workload.login(name, login_user, password, profile)
             subject_file = workload.DATA / "operator-subject"
             if subject_file.exists() and subject_file.read_text().strip() != subject:
                 raise ValueError("operator-subject cannot change without a key rotation")

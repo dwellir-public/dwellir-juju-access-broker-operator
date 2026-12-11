@@ -38,6 +38,50 @@ def test_secret_must_contain_exact_controller() -> None:
         workload.validate_auth(content, "other")
 
 
+def test_additional_controllers_need_secret_ids_and_distinct_profiles() -> None:
+    assert workload.additional_secrets(
+        '{"second-controller":"secret:abc123"}', "first-controller"
+    ) == {"second-controller": "secret:abc123"}
+    for value in (
+        "[]",
+        '{"first-controller":"secret:abc123"}',
+        '{"second-controller":"plain-password"}',
+    ):
+        with pytest.raises(ValueError):
+            workload.additional_secrets(value, "first-controller")
+    primary = workload.controller_paths("first-controller", "first-controller")
+    extra = workload.controller_paths("second-controller", "first-controller")
+    assert primary[0] == workload.PROFILE
+    assert extra[0] != primary[0]
+    assert extra[1] != primary[1]
+
+
+def test_render_config_has_isolated_clients_for_two_controllers() -> None:
+    policy = POLICY.replace(
+        'controllers = ["example-controller"]',
+        'controllers = ["example-controller", "second-controller"]',
+    )
+    rendered = workload.render_config(
+        "example-controller",
+        "access-broker",
+        policy,
+        "operator",
+        8765,
+        "11111111-2222-4333-8444-555555555555",
+        additional_controllers={"second-controller": "second-user"},
+    )
+    controllers = tomllib.loads(rendered)["controllers"]
+    assert set(controllers) == {"example-controller", "second-controller"}
+    assert (
+        controllers["example-controller"]["juju_data"]
+        != controllers["second-controller"]["juju_data"]
+    )
+    assert (
+        controllers["example-controller"]["password_file"]
+        != controllers["second-controller"]["password_file"]
+    )
+
+
 def test_render_blocks_server_override() -> None:
     host_uuid = "11111111-2222-4333-8444-555555555555"
     rendered = workload.render_config(

@@ -6,8 +6,10 @@ Juju controller login has `superuser` access; compromise of the unit or its
 hosting model can expose that credential. Restrict host and model access,
 encrypt persistent storage, and monitor the service and audit stream.
 
-The controller password enters through a Juju secret and is written only to
-private files. The locally generated operator key never appears in Juju config
+Each controller password enters through its own Juju secret and is written only
+to a private file. Each controller has an isolated Juju client directory; the
+first controller keeps its original path during upgrades. The locally generated
+operator key never appears in Juju config
 or action results. The charm adds its hosting model UUID to the deny list, and
 the broker always denies controller models and protected users. All Juju
 actions use one operator subject; correlate Juju action history with broker
