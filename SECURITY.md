@@ -7,8 +7,9 @@ hosting model can expose that credential. Restrict host and model access,
 encrypt persistent storage, and monitor the service and audit stream.
 
 Each controller password enters through its own Juju secret and is written only
-to a private file. Each controller has an isolated Juju client directory; the
-first controller keeps its original path during upgrades. The locally generated
+to a private file. Each controller has an isolated, named Juju client directory.
+The old unnamed client and password files are removed only after the new client
+is logged in and the broker is healthy. The locally generated
 operator key never appears in Juju config
 or action results. The charm adds its hosting model UUID to the deny list, and
 the broker always denies controller models and protected users. All Juju

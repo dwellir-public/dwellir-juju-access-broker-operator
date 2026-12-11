@@ -4,8 +4,9 @@ The charm keeps its first controller in `controller-name` and
 `controller-auth-secret`. Add further controllers through
 `additional-controller-auth-secrets`, a JSON object mapping each controller
 alias to a Juju secret ID. Each controller gets its own Juju client directory
-and password file. Existing leases, keys and the first controller's client
-directory stay in place.
+and password file, named after the controller. Existing leases and keys stay
+in place. Upgrading an older deployment recreates the first controller's client
+to the named layout after the new login and broker health checks pass.
 
 ## 1. Check connectivity and the controller login
 

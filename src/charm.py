@@ -113,7 +113,7 @@ class AccessBrokerCharm(ops.CharmBase):
                 self.unit.status = ops.ActiveStatus("Broker healthy; latest upgrade failed")
                 return False
             for name, login_user, password, controllers_yaml in credentials:
-                profile, password_file = workload.controller_paths(name, controller)
+                profile, password_file = workload.controller_paths(name)
                 workload.write_private(profile / "controllers.yaml", controllers_yaml)
                 workload.write_private(password_file, password + "\n")
                 workload.login(name, login_user, password, profile)
@@ -144,7 +144,7 @@ class AccessBrokerCharm(ops.CharmBase):
             workload.broker_cli("init-db")
             workload.ensure_operator_key(subject)
             workload.write_private(subject_file, subject + "\n")
-            workload.install_unit()
+            workload.install_unit(controller)
             if changed or not workload.healthy(port):
                 workload.run(["systemctl", "restart", workload.SERVICE])
             for _ in range(10):
@@ -154,6 +154,7 @@ class AccessBrokerCharm(ops.CharmBase):
             if not workload.healthy(port):
                 self.unit.status = ops.WaitingStatus("Broker starting or reconciliation unhealthy")
                 return False
+            workload.retire_legacy_client()
             self.unit.status = ops.ActiveStatus("Broker healthy on loopback")
             if not requested_version:
                 self._stored.last_version_check = time.time()

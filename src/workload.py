@@ -27,7 +27,8 @@ CONFIG = Path("/etc/dwellir-juju-access-broker/config.toml")
 DATA = Path("/var/lib/dwellir-juju-access-broker")
 LOGDIR = Path("/var/log/dwellir-juju-access-broker")
 TOKEN = DATA / "secrets/operator.token"
-PROFILE = Path("/home/access-broker/.local/share/juju/broker")
+JUJU_ROOT = Path("/home/access-broker/.local/share/juju")
+LEGACY_PROFILE = JUJU_ROOT / "broker"
 JUJU_BIN = Path("/snap/juju/current/bin/juju")
 UNIT = Path(f"/etc/systemd/system/{SERVICE}.service")
 NAME_RE = re.compile(r"[A-Za-z0-9_.@-]+\Z")
@@ -143,14 +144,21 @@ def additional_secrets(value: str, primary: str) -> dict[str, str]:
     return parsed
 
 
-def controller_paths(controller: str, primary: str) -> tuple[Path, Path]:
-    """Keep the first controller's paths stable and isolate every new client."""
-    if controller == primary:
-        return PROFILE, DATA / "secrets/controller.password"
+def controller_paths(controller: str) -> tuple[Path, Path]:
+    """Name each Juju client and password file after its controller."""
     return (
-        PROFILE.parent / f"broker-{controller}",
+        JUJU_ROOT / f"broker-{controller}",
         DATA / f"secrets/controller-{controller}.password",
     )
+
+
+def retire_legacy_client() -> None:
+    """Remove the old unnamed client only after the named client is healthy."""
+    if LEGACY_PROFILE.is_symlink():
+        raise RuntimeError("Legacy Juju client path is a symlink")
+    if LEGACY_PROFILE.exists():
+        shutil.rmtree(LEGACY_PROFILE)
+    (DATA / "secrets/controller.password").unlink(missing_ok=True)
 
 
 def _toml_value(value: object) -> str:
@@ -234,7 +242,7 @@ def render_config(
     for name, login_user in clients.items():
         if not NAME_RE.fullmatch(name) or not NAME_RE.fullmatch(login_user):
             raise ValueError("Invalid controller or login user")
-        profile, password_file = controller_paths(name, controller)
+        profile, password_file = controller_paths(name)
         header += (
             f"[controllers.{json.dumps(name)}]\n"
             f"juju_data = {json.dumps(str(profile))}\n"
@@ -268,10 +276,9 @@ def prepare_host() -> None:
     (DATA / "secrets").mkdir(exist_ok=True)
     os.chmod(DATA / "secrets", 0o700)
     os.chown(DATA / "secrets", identity.pw_uid, identity.pw_gid)
-    PROFILE.mkdir(parents=True, exist_ok=True)
-    os.chown(PROFILE.parent, identity.pw_uid, identity.pw_gid)
-    os.chmod(PROFILE, 0o700)
-    os.chown(PROFILE, identity.pw_uid, identity.pw_gid)
+    JUJU_ROOT.mkdir(parents=True, exist_ok=True)
+    os.chmod(JUJU_ROOT, 0o700)
+    os.chown(JUJU_ROOT, identity.pw_uid, identity.pw_gid)
     if not (VENV / "bin/pip").exists():
         run(["apt-get", "update"])
         run(["apt-get", "install", "-y", "python3.12-venv"])
@@ -357,7 +364,7 @@ def install_pypi(version: str, port: int, *, force: bool = False) -> bool:
 
 def login(controller: str, username: str, password: str, profile: Path | None = None) -> None:
     """Refresh the isolated Juju login using stdin, not command arguments."""
-    profile = profile or PROFILE
+    profile = profile or controller_paths(controller)[0]
     result = subprocess.run(
         [
             "runuser",
@@ -383,8 +390,9 @@ def login(controller: str, username: str, password: str, profile: Path | None = 
         raise RuntimeError("Broker controller login failed; check the Juju secret and controller")
 
 
-def install_unit() -> None:
+def install_unit(primary_controller: str) -> None:
     """Install a systemd unit that runs only the local broker service."""
+    profile, _ = controller_paths(primary_controller)
     text = f"""[Unit]
 Description=Dwellir Juju Access Broker
 After=network-online.target snapd.seeded.service
@@ -394,7 +402,7 @@ Wants=network-online.target
 Type=simple
 User={USER}
 Group={USER}
-Environment=JUJU_DATA={PROFILE}
+Environment=JUJU_DATA={profile}
 ExecStart={VENV}/bin/dwellir-juju-access-broker --config {CONFIG} serve
 Restart=on-failure
 RestartSec=5

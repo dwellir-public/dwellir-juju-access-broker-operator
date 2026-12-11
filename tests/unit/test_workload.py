@@ -49,9 +49,10 @@ def test_additional_controllers_need_secret_ids_and_distinct_profiles() -> None:
     ):
         with pytest.raises(ValueError):
             workload.additional_secrets(value, "first-controller")
-    primary = workload.controller_paths("first-controller", "first-controller")
-    extra = workload.controller_paths("second-controller", "first-controller")
-    assert primary[0] == workload.PROFILE
+    primary = workload.controller_paths("first-controller")
+    extra = workload.controller_paths("second-controller")
+    assert primary[0].name == "broker-first-controller"
+    assert primary[1].name == "controller-first-controller.password"
     assert extra[0] != primary[0]
     assert extra[1] != primary[1]
 
@@ -146,15 +147,47 @@ def test_login_uses_broker_profile_and_direct_juju_binary(tmp_path, monkeypatch)
         calls.append((argv, kwargs))
         return subprocess.CompletedProcess(argv, 0, "", "")
 
-    monkeypatch.setattr(workload, "PROFILE", tmp_path)
+    monkeypatch.setattr(workload, "JUJU_ROOT", tmp_path)
     monkeypatch.setattr(workload.subprocess, "run", fake_run)
     workload.login("example-controller", "access-broker", "example-password")
 
     argv, options = calls[0]
     assert argv[:5] == ["runuser", "-u", "access-broker", "--", str(workload.JUJU_BIN)]
     assert argv[-1] == "--no-prompt"
-    assert options["cwd"] == tmp_path
-    assert options["env"]["JUJU_DATA"] == str(tmp_path)
+    assert options["cwd"] == tmp_path / "broker-example-controller"
+    assert options["env"]["JUJU_DATA"] == str(tmp_path / "broker-example-controller")
+
+
+def test_retire_legacy_client_only_removes_unnamed_paths(tmp_path, monkeypatch) -> None:
+    legacy = tmp_path / "broker"
+    named = tmp_path / "broker-first-controller"
+    legacy.mkdir()
+    named.mkdir()
+    (legacy / "accounts.yaml").write_text("old cookie")
+    secrets = tmp_path / "secrets"
+    secrets.mkdir()
+    (secrets / "controller.password").write_text("old password")
+    (secrets / "controller-first-controller.password").write_text("new password")
+    monkeypatch.setattr(workload, "LEGACY_PROFILE", legacy)
+    monkeypatch.setattr(workload, "DATA", tmp_path)
+
+    workload.retire_legacy_client()
+
+    assert not legacy.exists()
+    assert not (secrets / "controller.password").exists()
+    assert named.is_dir()
+    assert (secrets / "controller-first-controller.password").exists()
+
+
+def test_systemd_uses_named_primary_client(tmp_path, monkeypatch) -> None:
+    unit = tmp_path / "broker.service"
+    monkeypatch.setattr(workload, "UNIT", unit)
+    monkeypatch.setattr(workload, "JUJU_ROOT", tmp_path)
+    monkeypatch.setattr(workload, "run", lambda *args, **kwargs: "")
+
+    workload.install_unit("first-controller")
+
+    assert f"Environment=JUJU_DATA={tmp_path}/broker-first-controller" in unit.read_text()
 
 
 def test_pypi_install_requires_exact_version(tmp_path, monkeypatch) -> None:
