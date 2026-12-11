@@ -29,7 +29,7 @@ def test_built_charm_grants_then_releases() -> None:
     if not model.startswith(f"{controller}:") or target == model.split(":", 1)[1]:
         pytest.fail("Use one controller and a separate target model")
     charm = Path(required("CHARM_PATH")).resolve()
-    resource = Path(required("BROKER_RESOURCE")).resolve()
+    version = required("JUJU_TEST_WORKLOAD_VERSION")
     secret_id = required("JUJU_SECRET_ID")
     policy = Path(required("JUJU_POLICY_FILE")).read_text()
     juju = jubilant.Juju(model=model, wait_timeout=600)
@@ -38,12 +38,12 @@ def test_built_charm_grants_then_releases() -> None:
     juju.deploy(
         charm,
         app=APP,
-        resources={"broker-package": str(resource)},
         config={
             "controller-name": controller,
             "controller-auth-secret": secret_id,
             "policy": policy,
             "operator-subject": "operator",
+            "workload-version": version,
         },
     )
     juju.grant_secret(secret_id, APP)

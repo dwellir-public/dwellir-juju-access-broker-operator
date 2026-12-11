@@ -15,11 +15,6 @@ parts:
     source: .
     build-snaps:
       - astral-uv
-resources:
-  broker-package:
-    type: file
-    filename: broker-package.tar.gz
-    description: Tar archive containing the pinned broker wheel and locked dependencies.
 config:
   options:
     controller-name:
@@ -49,7 +44,7 @@ config:
     workload-version:
       type: string
       default: ""
-      description: Exact broker version from PyPI; empty installs the bundled broker resource.
+      description: Exact PyPI version to pin; empty follows the latest PyPI release.
 actions:
   request-access:
     description: Request a policy-bound model grant for one named Juju user.
@@ -101,4 +96,4 @@ actions:
         type: string
         description: Exact owner/model to check; requires controller.
   apply-workload:
-    description: Apply a pending broker resource or configuration change after charm refresh.
+    description: Apply the configured PyPI workload after a charm refresh.

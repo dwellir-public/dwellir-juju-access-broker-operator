@@ -21,8 +21,10 @@ stopped so in-flight requests cannot outlive revocation.
 
 The service relies on a reachable controller to revoke expired grants.
 Expiry is best-effort, so keep an emergency manual `juju revoke` path. The
-broker wheel resource and its Python dependencies must come from a reviewed
-build. Review [the broker security model](https://github.com/dwellir-public/dwellir-juju-access-broker/blob/main/SECURITY.md)
+unit downloads the broker and dependencies from PyPI over HTTPS. An empty
+`workload-version` follows the latest release and can upgrade automatically
+on a periodic check; set an exact version to hold a reviewed release. Review
+[the broker security model](https://github.com/dwellir-public/dwellir-juju-access-broker/blob/main/SECURITY.md)
 before widening policy or exposing MCP through a private HTTPS proxy.
 
 Report vulnerabilities through the repository's private GitHub security

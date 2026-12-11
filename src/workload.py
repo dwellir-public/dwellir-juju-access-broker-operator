@@ -2,22 +2,22 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import pwd
 import re
 import shutil
 import subprocess
-import tarfile
 import tempfile
 import time
 import tomllib
 from pathlib import Path
+from urllib.error import URLError
 from urllib.parse import urlsplit
 from urllib.request import urlopen
 
 import yaml
+from packaging.version import InvalidVersion, Version
 
 SERVICE = "dwellir-juju-access-broker"
 USER = "access-broker"
@@ -30,10 +30,41 @@ TOKEN = DATA / "secrets/operator.token"
 PROFILE = Path("/home/access-broker/.local/share/juju/broker")
 JUJU_BIN = Path("/snap/juju/current/bin/juju")
 UNIT = Path(f"/etc/systemd/system/{SERVICE}.service")
-WHEEL_RE = re.compile(r"[A-Za-z0-9_.+-]+\.whl\Z")
-BROKER_WHEEL_RE = re.compile(r"dwellir_juju_access_broker-[A-Za-z0-9_.+-]+\.whl\Z")
 NAME_RE = re.compile(r"[A-Za-z0-9_.@-]+\Z")
-VERSION_RE = re.compile(r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\Z")
+PYPI_PROJECT_URL = "https://pypi.org/pypi/dwellir-juju-access-broker/json"
+
+
+class PyPIUnavailable(RuntimeError):
+    """The broker's current PyPI release could not be determined."""
+
+
+def validate_version(value: str) -> str:
+    """Accept one canonical PEP 440 version, not a pip specifier or URL."""
+    try:
+        version = Version(value)
+    except InvalidVersion as exc:
+        raise ValueError("workload-version must be one exact PyPI version") from exc
+    if str(version) != value or version.local is not None:
+        raise ValueError("workload-version must be one exact PyPI version")
+    return value
+
+
+def latest_version() -> str:
+    """Read the latest published broker version from PyPI's project JSON API."""
+    try:
+        with urlopen(PYPI_PROJECT_URL, timeout=10) as response:
+            data = response.read(2_000_001)
+        if len(data) > 2_000_000:
+            raise ValueError("PyPI response is too large")
+        payload = json.loads(data)
+        if payload["info"]["name"].lower().replace("_", "-") != "dwellir-juju-access-broker":
+            raise ValueError("PyPI project name mismatch")
+        version = validate_version(payload["info"]["version"])
+        if not any(item.get("packagetype") == "bdist_wheel" for item in payload["urls"]):
+            raise ValueError("Latest PyPI release has no wheel")
+        return version
+    except (OSError, URLError, ValueError, KeyError, TypeError) as exc:
+        raise PyPIUnavailable("Could not check the latest broker release on PyPI") from exc
 
 
 def source_marker() -> Path:
@@ -175,41 +206,6 @@ def render_config(
     return header + "\n".join(rendered_policy) + "\n"
 
 
-def extract_wheel(archive: Path) -> tuple[Path, str]:
-    """Extract a flat, bounded wheelhouse with exactly one broker wheel."""
-    if archive.stat().st_size > 100_000_000:
-        raise ValueError("Broker resource is unexpectedly large")
-    digest = hashlib.sha256(archive.read_bytes()).hexdigest()
-    directory = ROOT / "packages" / digest
-    with tarfile.open(archive, "r:gz") as tar:
-        members = tar.getmembers()
-        names = [member.name for member in members]
-        broker_names = [name for name in names if BROKER_WHEEL_RE.fullmatch(name)]
-        if (
-            not members
-            or len(members) > 100
-            or len(names) != len(set(names))
-            or len(broker_names) != 1
-            or sum(member.size for member in members) > 150_000_000
-            or any(not member.isfile() or not WHEEL_RE.fullmatch(member.name) for member in members)
-        ):
-            raise ValueError("Resource must contain a flat wheelhouse and one broker wheel")
-        wheel = directory / broker_names[0]
-        if not all(
-            (directory / member.name).is_file()
-            and (directory / member.name).stat().st_size == member.size
-            for member in members
-        ):
-            directory.mkdir(parents=True, exist_ok=True)
-            for member in members:
-                source = tar.extractfile(member)
-                if source is None:
-                    raise ValueError("Wheel could not be read")
-                with (directory / member.name).open("wb") as output:
-                    output.write(source.read())
-    return wheel, digest
-
-
 def prepare_host() -> None:
     """Install the runtime and create a private unprivileged service account."""
     try:
@@ -244,38 +240,6 @@ def prepare_host() -> None:
         run(["/usr/bin/python3.12", "-m", "venv", str(VENV)])
 
 
-def install_wheel(wheel: Path, digest: str, *, force: bool = False) -> bool:
-    """Install a changed broker wheel while the service is stopped."""
-    marker = DATA / "installed-resource-sha256"
-    if (
-        not force
-        and marker.exists()
-        and marker.read_text().strip() == digest
-        and source_marker().exists()
-        and source_marker().read_text().strip() == "resource"
-    ):
-        return False
-    run(["systemctl", "stop", SERVICE]) if UNIT.exists() else None
-    run(
-        [
-            str(VENV / "bin/pip"),
-            "install",
-            "--no-index",
-            "--find-links",
-            str(wheel.parent),
-            "--force-reinstall",
-            "--no-cache-dir",
-            str(wheel),
-        ]
-    )
-    # A previous charm revision installed the environment with a root-only umask.
-    # The unprivileged service must be able to import its code and dependencies.
-    run(["chmod", "-R", "a+rX", str(VENV)])
-    write_private(marker, digest + "\n")
-    write_private(source_marker(), "resource\n")
-    return True
-
-
 def relocate_venv_scripts(staged: Path) -> None:
     """Point installed console scripts at the final venv before activating it."""
     source = f"#!{staged}/".encode()
@@ -290,8 +254,7 @@ def relocate_venv_scripts(staged: Path) -> None:
 
 def install_pypi(version: str, port: int, *, force: bool = False) -> bool:
     """Install an exact PyPI release in a staged venv, reverting failed activation."""
-    if not VERSION_RE.fullmatch(version):
-        raise ValueError("workload-version must be an exact X.Y.Z release")
+    validate_version(version)
     marker = source_marker()
     if not force and marker.exists() and marker.read_text().strip() == f"pypi:{version}":
         return False

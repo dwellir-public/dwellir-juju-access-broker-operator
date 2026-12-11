@@ -25,27 +25,11 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
-      - uses: actions/setup-python@v6
-        with:
-          python-version: '3.12'
-      - uses: astral-sh/setup-uv@v7
-        with:
-          version: "0.13.14"
-      - uses: actions/checkout@v5
-        with:
-          repository: dwellir-public/dwellir-juju-access-broker
-          path: broker-src
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Select pinned broker source
-        run: git -C broker-src checkout --detach "$(cat broker-revision.txt)"
-      - name: Build offline broker resource
-        run: python scripts/build_resource.py --broker-source broker-src
       - run: sudo snap install charmcraft --classic
       - run: sudo charmcraft pack --destructive-mode
-      - run: mkdir -p dist && cp .runtime/broker-package.tar.gz ./*.charm dist/
-      - run: cd dist && sha256sum ./*.charm ./broker-package.tar.gz > SHA256SUMS
+      - run: mkdir -p dist && cp ./*.charm dist/
+      - run: cd dist && sha256sum ./*.charm > SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
-          name: broker-charm-and-resource
+          name: broker-charm
           path: dist/

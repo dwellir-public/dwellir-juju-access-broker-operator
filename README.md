@@ -7,7 +7,7 @@ loopback, and exposes policy-bound Juju actions for model access leases.
 
 ## Deploy
 
-Build the charm and broker resource as described in [DEVELOPING.md](DEVELOPING.md).
+Build the charm as described in [DEVELOPING.md](DEVELOPING.md).
 Deploy to a dedicated model. The broker controller user needs `superuser` on
 the target controller; it needs no separate target model grant. Create a
 model-owned Juju secret containing:
@@ -36,7 +36,6 @@ the controller model. The `policy` option starts empty and must be supplied.
 
 ```bash
 juju deploy -m "$MODEL" ./dwellir-juju-access-broker_amd64.charm \
-  --resource broker-package=./.runtime/broker-package.tar.gz \
   --config controller-name=example-controller \
   --config controller-auth-secret=SECRET_ID \
   --config operator-subject=operator \
@@ -45,11 +44,12 @@ juju grant-secret -m "$MODEL" broker-account dwellir-juju-access-broker
 juju status -m "$MODEL"
 ```
 
-To install a published broker version instead of the bundled resource, set an
-exact PyPI version. A later config change upgrades or downgrades the workload
-without refreshing the charm. The unit needs outbound HTTPS access to PyPI
-and its package files. Use `apply-workload` only after a charm refresh; ordinary
-`workload-version` config changes reconcile automatically.
+The charm installs the broker from PyPI. With `workload-version` empty, it
+checks PyPI for the latest release during setup and on the first Juju
+`update-status` event after each hour. Set an exact version to hold that release until
+the config changes. The unit needs outbound HTTPS access to PyPI and its
+package files. Use `apply-workload` after a charm refresh; ordinary config
+changes reconcile automatically.
 
 ```bash
 juju config -m "$MODEL" dwellir-juju-access-broker workload-version=0.1.2
@@ -57,11 +57,16 @@ juju status -m "$MODEL"
 juju run -m "$MODEL" dwellir-juju-access-broker/0 diagnose
 ```
 
-An empty `workload-version` returns to the bundled resource. The charm stages
-PyPI installs in a new virtual environment, checks the exact installed version,
-and restores the previous environment if the new service fails its health check.
-Keep the bundled resource as the offline recovery path. Review broker release
-notes and back up the broker database before changing versions.
+Clear the pin to follow the latest release again:
+
+```bash
+juju config -m "$MODEL" dwellir-juju-access-broker workload-version=
+```
+
+The charm stages installs
+in a new virtual environment, checks the exact installed version, and restores
+the previous environment if the new service fails its health check. Review
+broker release notes and back up the broker database before changing versions.
 
 Replace `SECRET_ID` with the URI returned by `juju add-secret`. The charm
 creates an operator key on the unit; it never returns that key through Juju.
@@ -182,7 +187,7 @@ controller outage; monitor `/healthz` and keep a manual revoke procedure.
 The private audit logfile is
 `/var/log/dwellir-juju-access-broker/audit.jsonl`; SQLite remains authoritative.
 The `diagnose` action reports service, controller, model, lease and audit health.
-After a charm refresh, run `apply-workload` to install the new broker resource.
+After a charm refresh, run `apply-workload` to reconcile the PyPI workload.
 Release active leases before removing the application, and back up the private
 SQLite database. See [POLICY.md](POLICY.md) and [SECURITY.md](SECURITY.md).
 

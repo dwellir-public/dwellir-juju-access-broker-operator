@@ -39,7 +39,7 @@ jobs:
         with:
           run-id: ${{ inputs.ci_run_id }}
           github-token: ${{ github.token }}
-          name: broker-charm-and-resource
+          name: broker-charm
           path: dist
 
       - name: Verify artifact checksums
@@ -49,27 +49,23 @@ jobs:
       - name: Install Charmcraft
         run: sudo snap install charmcraft --classic
 
-      - name: Upload and release charm with broker resource
+      - name: Upload and release charm
         env:
           CHARMCRAFT_AUTH: ${{ secrets.CHARMHUB_TOKEN }}
         run: |
           set -euo pipefail
           test -n "$CHARMCRAFT_AUTH"
-          charmcraft upload-resource dwellir-juju-access-broker broker-package \
-            --filepath dist/broker-package.tar.gz --format=json > /tmp/resource-upload.json
-          resource_revision=$(jq -er '.revision' /tmp/resource-upload.json)
           charmcraft upload dist/dwellir-juju-access-broker_amd64.charm \
             --format=json > /tmp/charm-upload.json
           charm_revision=$(jq -er '.revision' /tmp/charm-upload.json)
           charmcraft release dwellir-juju-access-broker \
-            --revision "$charm_revision" --channel latest/edge \
-            --resource "broker-package:$resource_revision"
+            --revision "$charm_revision" --channel latest/edge
           charmcraft status dwellir-juju-access-broker --format=json > /tmp/charm-status.json
-          python3 - "$charm_revision" "$resource_revision" <<'PY'
+          python3 - "$charm_revision" <<'PY'
           import json
           import sys
 
-          expected_charm, expected_resource = map(int, sys.argv[1:])
+          expected_charm = int(sys.argv[1])
           tracks = json.load(open('/tmp/charm-status.json', encoding='utf-8'))
           for track in tracks:
               for mapping in track['mappings']:
@@ -79,11 +75,10 @@ jobs:
                   for release in mapping['releases']:
                       if release['channel'] != 'latest/edge':
                           continue
-                      resources = {item['name']: item['revision'] for item in release['resources'] or []}
                       assert release['status'] == 'open'
                       assert release['revision'] == expected_charm
-                      assert resources.get('broker-package') == expected_resource
-                      print(f"latest/edge: charm revision {expected_charm}, broker-package {expected_resource}")
+                      assert not release['resources']
+                      print(f"latest/edge: charm revision {expected_charm}, no resource")
                       sys.exit(0)
           raise SystemExit('latest/edge mapping for ubuntu@24.04 amd64 was not found')
           PY

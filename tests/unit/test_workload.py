@@ -1,9 +1,9 @@
 """Pure policy and secret-boundary checks."""
 
-import io
+import json
 import subprocess
-import tarfile
 import tomllib
+from io import BytesIO
 
 import pytest
 
@@ -95,18 +95,6 @@ def test_remote_resource_url_must_be_https_mcp() -> None:
             workload.render_config(*args, url)
 
 
-def test_resource_rejects_extra_files_and_paths(tmp_path, monkeypatch) -> None:
-    monkeypatch.setattr(workload, "ROOT", tmp_path)
-    archive = tmp_path / "broker-package.tar.gz"
-    with tarfile.open(archive, "w:gz") as tar:
-        data = b"wheel"
-        item = tarfile.TarInfo("../../dwellir_juju_access_broker-0.1.0-py3-none-any.whl")
-        item.size = len(data)
-        tar.addfile(item, io.BytesIO(data))
-    with pytest.raises(ValueError, match="flat wheelhouse"):
-        workload.extract_wheel(archive)
-
-
 def test_login_uses_broker_profile_and_direct_juju_binary(tmp_path, monkeypatch) -> None:
     calls = []
 
@@ -125,61 +113,32 @@ def test_login_uses_broker_profile_and_direct_juju_binary(tmp_path, monkeypatch)
     assert options["env"]["JUJU_DATA"] == str(tmp_path)
 
 
-def test_resource_extracts_one_wheel(tmp_path, monkeypatch) -> None:
-    monkeypatch.setattr(workload, "ROOT", tmp_path)
-    archive = tmp_path / "broker-package.tar.gz"
-    name = "dwellir_juju_access_broker-0.1.0-py3-none-any.whl"
-    with tarfile.open(archive, "w:gz") as tar:
-        data = b"wheel"
-        item = tarfile.TarInfo(name)
-        item.size = len(data)
-        tar.addfile(item, io.BytesIO(data))
-    wheel, digest = workload.extract_wheel(archive)
-    assert wheel.name == name and wheel.read_bytes() == b"wheel" and len(digest) == 64
-
-
-def test_resource_extracts_dependency_wheels(tmp_path, monkeypatch) -> None:
-    monkeypatch.setattr(workload, "ROOT", tmp_path)
-    archive = tmp_path / "broker-package.tar.gz"
-    names = [
-        "dwellir_juju_access_broker-0.1.0-py3-none-any.whl",
-        "mcp-2.3.0-py3-none-any.whl",
-    ]
-    with tarfile.open(archive, "w:gz") as tar:
-        for name in names:
-            data = name.encode()
-            item = tarfile.TarInfo(name)
-            item.size = len(data)
-            tar.addfile(item, io.BytesIO(data))
-    wheel, _ = workload.extract_wheel(archive)
-    assert wheel.name == names[0]
-    assert (wheel.parent / names[1]).read_bytes() == names[1].encode()
-
-
-def test_changed_wheel_reinstalls_same_version(tmp_path, monkeypatch) -> None:
-    wheel = tmp_path / "dwellir_juju_access_broker-0.1.0-py3-none-any.whl"
-    wheel.write_bytes(b"changed wheel")
-    monkeypatch.setattr(workload, "DATA", tmp_path)
-    monkeypatch.setattr(workload, "VENV", tmp_path / "venv")
-    monkeypatch.setattr(workload, "UNIT", tmp_path / "missing-unit")
-    commands = []
-    monkeypatch.setattr(workload, "run", lambda argv: commands.append(argv))
-    monkeypatch.setattr(workload, "write_private", lambda path, text: path.write_text(text))
-    assert workload.install_wheel(wheel, "new-digest")
-    assert "--force-reinstall" in commands[0]
-    assert "--no-index" in commands[0]
-    assert commands[1] == ["chmod", "-R", "a+rX", str(tmp_path / "venv")]
-    assert not workload.install_wheel(wheel, "new-digest")
-    assert len(commands) == 2
-    assert workload.install_wheel(wheel, "new-digest", force=True)
-    assert len(commands) == 4
-
-
 def test_pypi_install_requires_exact_version(tmp_path, monkeypatch) -> None:
     monkeypatch.setattr(workload, "DATA", tmp_path)
-    for version in ("", "latest", "0.1", "0.1.2;rm", "0.1.2rc1"):
-        with pytest.raises(ValueError, match="exact X.Y.Z"):
+    for version in ("", "latest", "0.1.2;rm", "0.1.2+local", "0.1.02"):
+        with pytest.raises(ValueError, match="exact PyPI version"):
             workload.install_pypi(version, 8765)
+    assert workload.validate_version("0.1.3rc1") == "0.1.3rc1"
+
+
+def test_latest_version_reads_pypi_metadata(monkeypatch) -> None:
+    payload = {
+        "info": {"name": "dwellir-juju-access-broker", "version": "0.1.3"},
+        "urls": [{"packagetype": "bdist_wheel"}],
+    }
+
+    class Response:
+        def __enter__(self):
+            return BytesIO(json.dumps(payload).encode())
+
+        def __exit__(self, *_):
+            return None
+
+    monkeypatch.setattr(workload, "urlopen", lambda url, timeout: Response())
+    assert workload.latest_version() == "0.1.3"
+    payload["urls"] = []
+    with pytest.raises(workload.PyPIUnavailable, match="Could not check"):
+        workload.latest_version()
 
 
 def test_relocate_venv_scripts_keeps_console_script_executable(tmp_path, monkeypatch) -> None:

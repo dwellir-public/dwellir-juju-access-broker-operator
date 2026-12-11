@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import logging
 import time
-from pathlib import Path
 from uuid import uuid4
 
 import ops
@@ -14,6 +13,7 @@ from ops.framework import StoredState
 import workload
 
 logger = logging.getLogger(__name__)
+LATEST_CHECK_SECONDS = 3600
 
 
 class AccessBrokerCharm(ops.CharmBase):
@@ -23,7 +23,7 @@ class AccessBrokerCharm(ops.CharmBase):
 
     def __init__(self, framework: ops.Framework):
         super().__init__(framework)
-        self._stored.set_default(pending_refresh=False)
+        self._stored.set_default(pending_refresh=False, last_version_check=0.0)
         framework.observe(self.on.install, self._on_install)
         framework.observe(self.on.config_changed, self._on_config_changed)
         framework.observe(self.on.start, self._on_config_changed)
@@ -63,14 +63,14 @@ class AccessBrokerCharm(ops.CharmBase):
 
     def _apply_workload(self, event: ops.ActionEvent) -> None:
         self._stored.pending_refresh = False
-        self._reconcile()
-        if isinstance(self.unit.status, ops.ActiveStatus):
+        applied = self._reconcile()
+        if applied:
             event.set_results({"status": "applied"})
         else:
             self._stored.pending_refresh = True
             event.fail(self.unit.status.message)
 
-    def _reconcile(self) -> None:
+    def _reconcile(self) -> bool:
         """Validate inputs, install the package, refresh login and start service."""
         controller = str(self.config["controller-name"])
         secret_id = str(self.config["controller-auth-secret"])
@@ -81,7 +81,7 @@ class AccessBrokerCharm(ops.CharmBase):
             self.unit.status = ops.BlockedStatus(
                 "Set controller-name, controller-auth-secret, policy and operator-subject"
             )
-            return
+            return False
         try:
             auth = self.model.get_secret(id=secret_id).get_content(refresh=True)
             username, password, controllers_yaml = workload.validate_auth(auth, controller)
@@ -95,15 +95,16 @@ class AccessBrokerCharm(ops.CharmBase):
                 str(self.config["resource-url"]),
             )
             workload.prepare_host()
-            version = str(self.config["workload-version"]).strip()
-            if version:
+            requested_version = str(self.config["workload-version"]).strip()
+            version = requested_version or workload.latest_version()
+            try:
                 workload.install_pypi(version, port, force=not workload.healthy(port))
-            else:
-                resource = self.model.resources.fetch("broker-package")
-                if not resource:
-                    raise ValueError("broker-package resource is required")
-                wheel, digest = workload.extract_wheel(Path(resource))
-                workload.install_wheel(wheel, digest, force=not workload.healthy(port))
+            except (OSError, RuntimeError) as exc:
+                if requested_version or not workload.healthy(port):
+                    raise
+                logger.warning("Latest broker upgrade failed: %s", exc)
+                self.unit.status = ops.ActiveStatus("Broker healthy; latest upgrade failed")
+                return False
             workload.write_private(workload.PROFILE / "controllers.yaml", controllers_yaml)
             workload.write_private(workload.DATA / "secrets/controller.password", password + "\n")
             workload.login(controller, username, password)
@@ -143,15 +144,32 @@ class AccessBrokerCharm(ops.CharmBase):
                 time.sleep(1)
             if not workload.healthy(port):
                 self.unit.status = ops.WaitingStatus("Broker starting or reconciliation unhealthy")
-                return
+                return False
             self.unit.status = ops.ActiveStatus("Broker healthy on loopback")
+            if not requested_version:
+                self._stored.last_version_check = time.time()
+            return True
+        except workload.PyPIUnavailable:
+            logger.warning("Could not check the latest broker release on PyPI")
+            if workload.healthy(port):
+                self.unit.status = ops.ActiveStatus("Broker healthy; PyPI lookup unavailable")
+            else:
+                self.unit.status = ops.WaitingStatus("PyPI lookup unavailable")
+            return False
         except (ops.ModelError, OSError, RuntimeError, ValueError, KeyError) as exc:
             logger.exception("Broker reconciliation failed")
             self.unit.status = ops.BlockedStatus(str(exc)[:160])
+            return False
 
     def _on_update_status(self, _: ops.UpdateStatusEvent) -> None:
         if self._stored.pending_refresh:
             self.unit.status = ops.MaintenanceStatus("Charm refreshed; run apply-workload")
+        elif (
+            not str(self.config["workload-version"]).strip()
+            and time.time() - self._stored.last_version_check >= LATEST_CHECK_SECONDS
+        ):
+            self._stored.last_version_check = time.time()
+            self._reconcile()
         elif workload.healthy(int(self.config["listen-port"])):
             self.unit.status = ops.ActiveStatus("Broker healthy on loopback")
         elif isinstance(self.unit.status, ops.ActiveStatus):

@@ -29,6 +29,23 @@ def test_refresh_requires_explicit_apply() -> None:
     assert "apply-workload" in state.unit_status.message
 
 
+def test_update_status_checks_latest_only_when_unpinned(monkeypatch) -> None:
+    calls = []
+    monkeypatch.setattr(AccessBrokerCharm, "_reconcile", lambda self: calls.append("check"))
+    monkeypatch.setattr(workload, "healthy", lambda port: True)
+    ctx = context()
+    ctx.run(ctx.on.update_status(), State(unit_status=ActiveStatus()))
+    assert calls == ["check"]
+
+    calls.clear()
+    ctx = context()
+    ctx.run(
+        ctx.on.update_status(),
+        State(config={"workload-version": "0.1.2"}, unit_status=ActiveStatus()),
+    )
+    assert calls == []
+
+
 def test_request_action_uses_broker_policy_without_exposing_key(monkeypatch) -> None:
     seen = {}
 
