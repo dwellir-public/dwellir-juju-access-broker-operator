@@ -115,8 +115,10 @@ juju run -m "$MODEL" dwellir-juju-access-broker/0 diagnose controller=example-co
 
 The `diagnose` action uses `operator-subject`; it can inspect the new controller
 only if that subject's policy includes it. Otherwise check the isolated Juju
-client directly as `access-broker` on the unit. Verify the old controller and
-the broker health endpoint too. Test a lease only against an isolated model
+client directly as `access-broker` on the unit, or use a key for the new subject
+to call MCP `diagnostics`. Revoke a temporary MCP key with the local broker CLI
+while the broker service is stopped, then restart it. Verify the old controller
+and the broker health endpoint too. Test a lease only against an isolated model
 where the recipient has no standing grant: the broker refuses to take over
 access granted outside its own lease records.
 
