@@ -175,6 +175,93 @@ def test_changed_wheel_reinstalls_same_version(tmp_path, monkeypatch) -> None:
     assert len(commands) == 4
 
 
+def test_pypi_install_requires_exact_version(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(workload, "DATA", tmp_path)
+    for version in ("", "latest", "0.1", "0.1.2;rm", "0.1.2rc1"):
+        with pytest.raises(ValueError, match="exact X.Y.Z"):
+            workload.install_pypi(version, 8765)
+
+
+def test_relocate_venv_scripts_keeps_console_script_executable(tmp_path, monkeypatch) -> None:
+    staged = tmp_path / "staged"
+    bin_dir = staged / "bin"
+    bin_dir.mkdir(parents=True)
+    script = bin_dir / "dwellir-juju-access-broker"
+    script.write_text(f"#!{staged}/bin/python\nprint('ok')\n")
+    script.chmod(0o755)
+    monkeypatch.setattr(workload, "VENV", tmp_path / ".venv")
+    workload.relocate_venv_scripts(staged)
+    assert script.read_text().startswith(f"#!{tmp_path / '.venv'}/bin/python\n")
+    assert script.stat().st_mode & 0o111
+
+
+def test_pypi_install_swaps_staged_venv(tmp_path, monkeypatch) -> None:
+    root = tmp_path / "root"
+    root.mkdir()
+    venv = root / ".venv"
+    venv.mkdir()
+    (venv / "old").write_text("old")
+    monkeypatch.setattr(workload, "ROOT", root)
+    monkeypatch.setattr(workload, "VENV", venv)
+    monkeypatch.setattr(workload, "DATA", tmp_path)
+    monkeypatch.setattr(workload, "UNIT", tmp_path / "missing-unit")
+
+    def fake_run(argv, **kwargs):
+        if argv[:3] == ["/usr/bin/python3.12", "-m", "venv"]:
+            path = workload.Path(argv[3])
+            path.mkdir()
+            (path / "bin").mkdir()
+            (path / "new").write_text("new")
+        if "importlib.metadata" in " ".join(argv):
+            return "0.1.2"
+        return ""
+
+    monkeypatch.setattr(workload, "run", fake_run)
+    monkeypatch.setattr(workload, "write_private", lambda path, value: path.write_text(value))
+    assert workload.install_pypi("0.1.2", 8765)
+    assert (venv / "new").read_text() == "new"
+    assert not (venv / "old").exists()
+    assert workload.source_marker().read_text().strip() == "pypi:0.1.2"
+    assert not workload.install_pypi("0.1.2", 8765)
+
+
+def test_pypi_install_restores_old_venv_on_failed_health(tmp_path, monkeypatch) -> None:
+    root = tmp_path / "root"
+    root.mkdir()
+    venv = root / ".venv"
+    venv.mkdir()
+    (venv / "old").write_text("old")
+    unit = tmp_path / "broker.service"
+    unit.touch()
+    config = tmp_path / "config.toml"
+    config.touch()
+    monkeypatch.setattr(workload, "ROOT", root)
+    monkeypatch.setattr(workload, "VENV", venv)
+    monkeypatch.setattr(workload, "DATA", tmp_path)
+    monkeypatch.setattr(workload, "UNIT", unit)
+    monkeypatch.setattr(workload, "CONFIG", config)
+    monkeypatch.setattr(workload, "healthy", lambda port: False)
+    monkeypatch.setattr(workload.time, "sleep", lambda seconds: None)
+    calls = []
+
+    def fake_run(argv, **kwargs):
+        calls.append(argv)
+        if argv[:3] == ["/usr/bin/python3.12", "-m", "venv"]:
+            path = workload.Path(argv[3])
+            path.mkdir()
+            (path / "bin").mkdir()
+        if "importlib.metadata" in " ".join(argv):
+            return "0.1.2"
+        return ""
+
+    monkeypatch.setattr(workload, "run", fake_run)
+    with pytest.raises(RuntimeError, match="did not become healthy"):
+        workload.install_pypi("0.1.2", 8765)
+    assert (venv / "old").read_text() == "old"
+    assert calls.count(["systemctl", "start", workload.SERVICE]) == 2
+    assert not workload.source_marker().exists()
+
+
 def test_operator_key_has_reserved_name(tmp_path, monkeypatch) -> None:
     monkeypatch.setattr(workload, "TOKEN", tmp_path / "operator.token")
     calls = []

@@ -45,6 +45,24 @@ juju grant-secret -m "$MODEL" broker-account dwellir-juju-access-broker
 juju status -m "$MODEL"
 ```
 
+To install a published broker version instead of the bundled resource, set an
+exact PyPI version. A later config change upgrades or downgrades the workload
+without refreshing the charm. The unit needs outbound HTTPS access to PyPI
+and its package files. Use `apply-workload` only after a charm refresh; ordinary
+`workload-version` config changes reconcile automatically.
+
+```bash
+juju config -m "$MODEL" dwellir-juju-access-broker workload-version=0.1.2
+juju status -m "$MODEL"
+juju run -m "$MODEL" dwellir-juju-access-broker/0 diagnose
+```
+
+An empty `workload-version` returns to the bundled resource. The charm stages
+PyPI installs in a new virtual environment, checks the exact installed version,
+and restores the previous environment if the new service fails its health check.
+Keep the bundled resource as the offline recovery path. Review broker release
+notes and back up the broker database before changing versions.
+
 Replace `SECRET_ID` with the URI returned by `juju add-secret`. The charm
 creates an operator key on the unit; it never returns that key through Juju.
 Restrict action access to trusted operators of the hosting model. All actions

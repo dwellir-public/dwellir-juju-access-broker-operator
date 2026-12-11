@@ -7,9 +7,11 @@ import json
 import os
 import pwd
 import re
+import shutil
 import subprocess
 import tarfile
 import tempfile
+import time
 import tomllib
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -31,6 +33,12 @@ UNIT = Path(f"/etc/systemd/system/{SERVICE}.service")
 WHEEL_RE = re.compile(r"[A-Za-z0-9_.+-]+\.whl\Z")
 BROKER_WHEEL_RE = re.compile(r"dwellir_juju_access_broker-[A-Za-z0-9_.+-]+\.whl\Z")
 NAME_RE = re.compile(r"[A-Za-z0-9_.@-]+\Z")
+VERSION_RE = re.compile(r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\Z")
+
+
+def source_marker() -> Path:
+    """Return the active package source marker in the broker data directory."""
+    return DATA / "installed-source"
 
 
 def run(argv: list[str], *, input_text: str | None = None, user: str | None = None) -> str:
@@ -239,7 +247,13 @@ def prepare_host() -> None:
 def install_wheel(wheel: Path, digest: str, *, force: bool = False) -> bool:
     """Install a changed broker wheel while the service is stopped."""
     marker = DATA / "installed-resource-sha256"
-    if not force and marker.exists() and marker.read_text().strip() == digest:
+    if (
+        not force
+        and marker.exists()
+        and marker.read_text().strip() == digest
+        and source_marker().exists()
+        and source_marker().read_text().strip() == "resource"
+    ):
         return False
     run(["systemctl", "stop", SERVICE]) if UNIT.exists() else None
     run(
@@ -258,6 +272,85 @@ def install_wheel(wheel: Path, digest: str, *, force: bool = False) -> bool:
     # The unprivileged service must be able to import its code and dependencies.
     run(["chmod", "-R", "a+rX", str(VENV)])
     write_private(marker, digest + "\n")
+    write_private(source_marker(), "resource\n")
+    return True
+
+
+def relocate_venv_scripts(staged: Path) -> None:
+    """Point installed console scripts at the final venv before activating it."""
+    source = f"#!{staged}/".encode()
+    target = f"#!{VENV}/".encode()
+    for script in (staged / "bin").iterdir():
+        if not script.is_file() or script.is_symlink():
+            continue
+        content = script.read_bytes()
+        if content.startswith(source):
+            script.write_bytes(target + content[len(source) :])
+
+
+def install_pypi(version: str, port: int, *, force: bool = False) -> bool:
+    """Install an exact PyPI release in a staged venv, reverting failed activation."""
+    if not VERSION_RE.fullmatch(version):
+        raise ValueError("workload-version must be an exact X.Y.Z release")
+    marker = source_marker()
+    if not force and marker.exists() and marker.read_text().strip() == f"pypi:{version}":
+        return False
+    backup = ROOT / ".venv-previous"
+    if backup.exists():
+        raise RuntimeError("Previous workload backup exists; inspect it before another upgrade")
+    with tempfile.TemporaryDirectory(prefix=".venv-staging-", dir=ROOT) as temporary:
+        staged = Path(temporary) / "venv"
+        run(["/usr/bin/python3.12", "-m", "venv", str(staged)])
+        run(
+            [
+                str(staged / "bin/pip"),
+                "--isolated",
+                "install",
+                "--only-binary=:all:",
+                "--no-cache-dir",
+                "--index-url",
+                "https://pypi.org/simple",
+                f"dwellir-juju-access-broker=={version}",
+            ]
+        )
+        installed = run(
+            [
+                str(staged / "bin/python"),
+                "-c",
+                "from importlib.metadata import version; "
+                "print(version('dwellir-juju-access-broker'))",
+            ]
+        )
+        if installed != version:
+            raise RuntimeError("Installed broker version differs from requested version")
+        relocate_venv_scripts(staged)
+        run(["chmod", "-R", "a+rX", str(staged)])
+        running = UNIT.exists() and CONFIG.exists()
+        if running:
+            run(["systemctl", "stop", SERVICE])
+        try:
+            if VENV.exists():
+                VENV.rename(backup)
+            staged.rename(VENV)
+            if running:
+                run(["systemctl", "start", SERVICE])
+                for _ in range(10):
+                    if healthy(port):
+                        break
+                    time.sleep(1)
+                if not healthy(port):
+                    raise RuntimeError("New broker version did not become healthy")
+        except (OSError, RuntimeError):
+            if VENV.exists():
+                VENV.rename(staged)
+            if backup.exists():
+                backup.rename(VENV)
+            if running:
+                run(["systemctl", "start", SERVICE])
+            raise
+        if backup.exists():
+            shutil.rmtree(backup)
+        write_private(marker, f"pypi:{version}\n")
     return True
 
 

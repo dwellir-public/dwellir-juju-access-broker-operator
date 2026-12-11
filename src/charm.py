@@ -94,12 +94,16 @@ class AccessBrokerCharm(ops.CharmBase):
                 self.model.uuid,
                 str(self.config["resource-url"]),
             )
-            resource = self.model.resources.fetch("broker-package")
-            if not resource:
-                raise ValueError("broker-package resource is required")
             workload.prepare_host()
-            wheel, digest = workload.extract_wheel(Path(resource))
-            workload.install_wheel(wheel, digest, force=not workload.healthy(port))
+            version = str(self.config["workload-version"]).strip()
+            if version:
+                workload.install_pypi(version, port, force=not workload.healthy(port))
+            else:
+                resource = self.model.resources.fetch("broker-package")
+                if not resource:
+                    raise ValueError("broker-package resource is required")
+                wheel, digest = workload.extract_wheel(Path(resource))
+                workload.install_wheel(wheel, digest, force=not workload.healthy(port))
             workload.write_private(workload.PROFILE / "controllers.yaml", controllers_yaml)
             workload.write_private(workload.DATA / "secrets/controller.password", password + "\n")
             workload.login(controller, username, password)

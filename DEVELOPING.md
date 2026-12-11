@@ -10,6 +10,10 @@ under its own OS user; the snap launcher cannot run through `runuser` there.
 CI builds from the broker commit in `broker-revision.txt`; update that file
 after reviewing a new broker commit. The builder archives committed source,
 so local untracked files cannot enter the published wheel.
+The charm's optional `workload-version` config installs an exact broker release
+from PyPI without a charm refresh. Test this path only with an explicitly
+selected nonproduction model and PyPI egress; the bundled resource remains
+the default and offline fallback.
 CI uploads the charm, broker resource, and `SHA256SUMS` for release review.
 It fetches the pinned broker commit from the public source repository.
 

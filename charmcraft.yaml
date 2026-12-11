@@ -46,6 +46,10 @@ config:
       type: string
       default: ""
       description: Private HTTPS URL ending in /mcp for remote clients; empty uses loopback.
+    workload-version:
+      type: string
+      default: ""
+      description: Exact broker version from PyPI; empty installs the bundled broker resource.
 actions:
   request-access:
     description: Request a policy-bound model grant for one named Juju user.
