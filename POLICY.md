@@ -23,12 +23,18 @@ controller-qualified model globs; `roles` lists allowed `read`, `write`, or
 the charm action always requests a finite TTL. Several subjects can lease
 the same recipient and model; the broker keeps the highest active role.
 
-The `operator-subject` charm option selects one subject for all Juju actions.
-Anyone who can run those actions in the hosting model can use that subject's
-policy. The broker audit records the shared subject and key ID; Juju action
-history identifies the action invoker. Give hosting-model action access only
-to trusted operators. The broker login itself needs controller `superuser`;
-it needs no separate model grant.
+The `operator-subject` charm option selects the broker policy identity used by
+all Juju actions, such as `request-access`. It is not a Juju controller user,
+Linux user, or Grafana account. The charm keeps a private key for this subject
+on the unit and calls the broker's loopback MCP endpoint when an action runs.
+The subject's policy limits the eligible controllers, models, recipient users,
+roles, and lease duration. Direct MCP clients use their own keys and subjects.
+
+Anyone Juju permits to run the actions in the hosting model can use the
+operator subject's policy. The broker audit records the shared subject and key
+ID; Juju action history identifies the individual invoker. Give hosting-model
+action access only to trusted operators. The broker's separate controller login
+needs `superuser`; it needs no model grant.
 
 Apply a reviewed policy file to an explicitly selected model:
 

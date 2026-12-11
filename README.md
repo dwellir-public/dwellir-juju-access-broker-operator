@@ -72,9 +72,11 @@ broker release notes and back up the broker database before changing versions.
 
 Replace `SECRET_ID` with the URI returned by `juju add-secret`. The charm
 creates an operator key on the unit; it never returns that key through Juju.
-Restrict action access to trusted operators of the hosting model. All actions
-share one broker subject, so Juju action history is needed to identify the
-individual invoker.
+`operator-subject` names the broker policy identity for Juju actions, not a
+Juju, Linux, or Grafana user. Its policy controls which grants those actions
+may request. Direct MCP clients have separate keys and subjects. Restrict
+action access to trusted operators of the hosting model. All actions share the
+operator subject, so Juju action history identifies the individual invoker.
 
 ## Issue MCP access to an operator
 
