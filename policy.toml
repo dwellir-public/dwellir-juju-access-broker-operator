@@ -1,7 +1,7 @@
 # Example only. Replace the controller, recipient and model before deployment.
 # The charm adds its own hosting model UUID to the deny list.
 [blacklist]
-names = ["example-controller:admin/controller"]
+names = ["*:admin/*", "example-controller:admin/controller"]
 uuids = []
 
 [[subjects]]

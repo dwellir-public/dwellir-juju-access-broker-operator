@@ -34,7 +34,8 @@ juju add-secret -m "$MODEL" broker-account \
 Edit [policy.toml](policy.toml) to name real recipients and exact eligible
 models. The example grants only `read` for at most five minutes on one model.
 The charm adds its hosting model UUID to the deny list; the broker also denies
-the controller model. The `policy` option starts empty and must be supplied.
+all `admin/*` models and controller models. The `policy` option starts empty
+and must be supplied.
 
 ```bash
 juju deploy -m "$MODEL" ./dwellir-juju-access-broker_amd64.charm \
