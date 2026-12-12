@@ -19,7 +19,9 @@ jobs:
       - run: uv run ruff format --check src tests
       - run: uv run pytest -q tests/unit
       - run: uv export --locked --no-dev --no-emit-project --output-file /tmp/charm-requirements.txt > /dev/null
-      - run: uv tool run pip-audit --no-deps -r /tmp/charm-requirements.txt
+      # COSL depends on diskcache, but this charm imports only dashboard helpers;
+      # no diskcache cache or pickle data is opened. No fixed diskcache release exists.
+      - run: uv tool run pip-audit --no-deps --ignore-vuln PYSEC-2026-2447 -r /tmp/charm-requirements.txt
 
   pack:
     runs-on: ubuntu-24.04

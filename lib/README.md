@@ -8,3 +8,9 @@ Vendored charm libraries:
   `3f4b65e6b3be6ff65d47341e0afe8c16e8d2eda4`.
 
 Each library retains its original license notice.
+
+COSL currently brings in `diskcache` 5.6.3, which has advisory
+`PYSEC-2026-2447` and no fixed release. The dashboard provider imports COSL's
+dashboard helpers only; no diskcache cache or pickle data is opened. CI has a
+narrow audit exception for this advisory. Remove it when COSL drops diskcache
+or a fixed diskcache release exists.
