@@ -9,6 +9,12 @@ description: |
 base: ubuntu@24.04
 platforms:
   amd64:
+provides:
+  machine-observability:
+    interface: machine_observability
+    scope: container
+  grafana-dashboard:
+    interface: grafana_dashboard
 parts:
   charm:
     plugin: uv
@@ -49,6 +55,14 @@ config:
       type: string
       default: ""
       description: Exact PyPI version to pin; empty follows the latest PyPI release.
+    private-hostname:
+      type: string
+      default: ""
+      description: Optional hostname to resolve locally to private-host-ip on this machine.
+    private-host-ip:
+      type: string
+      default: ""
+      description: Optional private IP for private-hostname in /etc/hosts.
 actions:
   request-access:
     description: Request a policy-bound model grant for one named Juju user.

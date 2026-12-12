@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import os
 import pwd
@@ -33,6 +34,8 @@ JUJU_BIN = Path("/snap/juju/current/bin/juju")
 UNIT = Path(f"/etc/systemd/system/{SERVICE}.service")
 NAME_RE = re.compile(r"[A-Za-z0-9_.@-]+\Z")
 PYPI_PROJECT_URL = "https://pypi.org/pypi/dwellir-juju-access-broker/json"
+HOSTS = Path("/etc/hosts")
+HOSTS_MARKER = "# dwellir-juju-access-broker private endpoint"
 
 
 class PyPIUnavailable(RuntimeError):
@@ -179,6 +182,7 @@ def render_config(
     host_model_uuid: str,
     resource_url: str = "",
     additional_controllers: dict[str, str] | None = None,
+    audit_public_read: bool = False,
 ) -> str:
     """Render a constrained broker config from secret-free charm options."""
     if not isinstance(port, int) or not 1 <= port <= 65535:
@@ -234,6 +238,7 @@ def render_config(
         f"port = {port}\n"
         f"database = {json.dumps(str(DATA / 'broker.sqlite3'))}\n"
         f"audit_log = {json.dumps(str(LOGDIR / 'audit.jsonl'))}\n"
+        f"audit_public_read = {'true' if audit_public_read else 'false'}\n"
         f"juju_bin = {json.dumps(str(JUJU_BIN))}\n"
         f"resource_url = {json.dumps(resource_url)}\n"
         "reconcile_seconds = 30\n\n"
@@ -250,6 +255,53 @@ def render_config(
             f"login_user = {json.dumps(login_user)}\n\n"
         )
     return header + "\n".join(rendered_policy) + "\n"
+
+
+def collector_ready() -> bool:
+    """Only a running local Alloy collector unlocks read access to audit JSONL."""
+    try:
+        pwd.getpwnam("alloy")
+        return (
+            subprocess.run(
+                ["systemctl", "is-active", "--quiet", "alloy"],
+                capture_output=True,
+                timeout=10,
+                check=False,
+            ).returncode
+            == 0
+        )
+    except (KeyError, OSError, subprocess.TimeoutExpired):
+        return False
+
+
+def set_audit_access(public_read: bool) -> None:
+    """Keep the audit file private unless related Alloy is ready to read it."""
+    audit = LOGDIR / "audit.jsonl"
+    if audit.exists():
+        if audit.is_symlink():
+            raise RuntimeError("Audit log must not be a symlink")
+        os.chmod(audit, 0o644 if public_read else 0o600)  # noqa: S103 - Alloy direct read
+    os.chmod(LOGDIR, 0o755 if public_read else 0o700)  # noqa: S103 - Alloy traversal
+
+
+def set_private_host(hostname: str, address: str) -> None:
+    """Maintain one explicitly configured host mapping without changing DNS."""
+    if bool(hostname) != bool(address):
+        raise ValueError("private-hostname and private-host-ip must be set together")
+    if hostname and (
+        not re.fullmatch(r"[a-zA-Z0-9.-]{1,253}", hostname)
+        or hostname.startswith("-")
+        or ".." in hostname
+    ):
+        raise ValueError("Invalid private-hostname")
+    if address:
+        ipaddress.ip_address(address)
+    lines = [line for line in HOSTS.read_text().splitlines() if HOSTS_MARKER not in line]
+    if hostname:
+        lines.append(f"{address} {hostname} {HOSTS_MARKER}")
+    content = "\n".join(lines) + "\n"
+    if HOSTS.read_text() != content:
+        HOSTS.write_text(content)
 
 
 def prepare_host() -> None:

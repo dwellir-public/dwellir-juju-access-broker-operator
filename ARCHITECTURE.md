@@ -11,3 +11,15 @@ An empty `workload-version` resolves PyPI's latest release at setup and on perio
 The operator action uses a shared broker subject. Individual Juju action invokers are visible in Juju's action history but not individually recorded in the broker's own audit table. Grant action access only to trusted operators of the hosting model. Broker leases continue to be reconciled by one service process. A dead service cannot enforce expiry, so monitor `/healthz` and retain a manual revoke path.
 
 The repository's root `policy.toml` is a restricted example; the charm has no active policy by default. The hosting model is always excluded by UUID, and the broker denies all `admin/*` models and controller models by default. The private audit logfile mirrors SQLite audit events at `/var/log/dwellir-juju-access-broker/audit.jsonl`; SQLite remains authoritative if file append fails. The `diagnose` action combines unit service health with scoped broker controller, model and lease diagnostics. Review the example before every deployment.
+
+The charm publishes a version 3 `machine-observability` relation to `alloy-sub`.
+It declares the loopback `/metrics` scrape and the full audit JSONL path with
+`log_source=audit`. Alloy adds Juju model, UUID, application, unit, and charm
+labels from the principal relation to both streams. The audit file is 0644 and
+its directory 0755 only while a related, locally running Alloy service exists;
+otherwise both revert to 0600/0700. This permits any local user to read audit
+events during collection, including free-text reasons and errors. The database,
+keys, and Juju client profiles remain private. COS transport is via the
+subordinate's Loki and Prometheus remote-write relations. An optional
+`private-hostname`/`private-host-ip` pair maintains one local `/etc/hosts`
+mapping for a private COS endpoint; it does not change public DNS.

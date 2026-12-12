@@ -1,5 +1,22 @@
 # Dwellir Juju Access Broker operator
 
+## Observability
+
+Relate one `alloy-sub` subordinate to `machine-observability` and `juju-info`,
+then relate its `send-loki-logs` and `send-remote-write` endpoints to COS Loki
+and Prometheus-compatible remote-write offers. The charm declares its own
+loopback `/metrics` scrape and `/var/log/dwellir-juju-access-broker/audit.jsonl`
+source. Alloy ships the complete JSON audit events with Juju topology labels.
+The log can contain free-text reasons and errors; restrict access in Loki.
+The broker database and controller credentials stay private.
+
+For a COS endpoint with private IP but unsuitable DNS on this one machine,
+set `private-hostname` and `private-host-ip` together. The charm writes only a
+marked `/etc/hosts` entry, preserving the TLS hostname. Recheck the mapping if
+the COS machine is replaced. The bundled dashboard is provided through
+`grafana-dashboard` and shows lease counts, audit event rates, and the full
+audit stream.
+
 For an existing deployment, see [Add a controller](ADDING_CONTROLLERS.md).
 
 This Ubuntu 24.04 machine charm runs the

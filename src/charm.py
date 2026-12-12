@@ -8,6 +8,14 @@ import time
 from uuid import uuid4
 
 import ops
+from charms.dwellir_observability.v0.machine_observability import (
+    LogFileSource,
+    MachineObservabilityPayload,
+    MachineObservabilityProvider,
+    MetricsEndpoint,
+    SourceTopology,
+)
+from charms.grafana_k8s.v0.grafana_dashboard import GrafanaDashboardProvider
 from ops.framework import StoredState
 
 import workload
@@ -24,12 +32,20 @@ class AccessBrokerCharm(ops.CharmBase):
     def __init__(self, framework: ops.Framework):
         super().__init__(framework)
         self._stored.set_default(pending_refresh=False, last_version_check=0.0)
+        self.observability = MachineObservabilityProvider(
+            self, payload_factory=self._observability_payload
+        )
+        self.grafana_dashboards = GrafanaDashboardProvider(self)
         framework.observe(self.on.install, self._on_install)
         framework.observe(self.on.config_changed, self._on_config_changed)
         framework.observe(self.on.start, self._on_config_changed)
         framework.observe(self.on.secret_changed, self._on_secret_changed)
         framework.observe(self.on.upgrade_charm, self._on_upgrade_charm)
         framework.observe(self.on.update_status, self._on_update_status)
+        relation_events = self.on["machine-observability"]
+        framework.observe(relation_events.relation_joined, self._on_observability_changed)
+        framework.observe(relation_events.relation_changed, self._on_observability_changed)
+        framework.observe(relation_events.relation_broken, self._on_observability_changed)
         framework.observe(self.on.request_access_action, self._request_access)
         framework.observe(self.on.renew_access_action, self._renew_access)
         framework.observe(self.on.release_access_action, self._release_access)
@@ -70,13 +86,48 @@ class AccessBrokerCharm(ops.CharmBase):
             self._stored.pending_refresh = True
             event.fail(self.unit.status.message)
 
-    def _reconcile(self) -> bool:
+    def _observability_payload(self) -> MachineObservabilityPayload:
+        return MachineObservabilityPayload(
+            schema_version=3,
+            charm_name=self.meta.name,
+            source_topology=SourceTopology(
+                model=self.model.name,
+                model_uuid=self.model.uuid,
+                application=self.app.name,
+                unit=self.unit.name,
+                charm_name=self.meta.name,
+            ),
+            metrics_endpoints=[
+                MetricsEndpoint(targets=[f"localhost:{self.config['listen-port']}"])
+            ],
+            log_files=[
+                LogFileSource(
+                    include=[str(workload.LOGDIR / "audit.jsonl")],
+                    attributes={"log_source": "audit"},
+                )
+            ],
+        )
+
+    def _audit_public_read(self) -> bool:
+        related = bool(self.model.relations.get("machine-observability"))
+        return related and workload.collector_ready()
+
+    def _on_observability_changed(self, event: ops.EventBase) -> None:
+        if isinstance(event, ops.RelationBrokenEvent):
+            workload.set_audit_access(False)
+            self._reconcile(audit_public_read=False)
+        elif not self._stored.pending_refresh:
+            self._reconcile()
+
+    def _reconcile(self, *, audit_public_read: bool | None = None) -> bool:
         """Validate inputs, install the package, refresh login and start service."""
         controller = str(self.config["controller-name"])
         secret_id = str(self.config["controller-auth-secret"])
         policy = str(self.config["policy"])
         subject = str(self.config["operator-subject"])
         port = int(self.config["listen-port"])
+        if audit_public_read is None:
+            audit_public_read = self._audit_public_read()
         if not (controller and secret_id and policy and subject):
             self.unit.status = ops.BlockedStatus(
                 "Set controller-name, controller-auth-secret, policy and operator-subject"
@@ -100,8 +151,12 @@ class AccessBrokerCharm(ops.CharmBase):
                 self.model.uuid,
                 str(self.config["resource-url"]),
                 {name: login_user for name, login_user, _, _ in credentials[1:]},
+                audit_public_read,
             )
             workload.prepare_host()
+            workload.set_private_host(
+                str(self.config["private-hostname"]), str(self.config["private-host-ip"])
+            )
             requested_version = str(self.config["workload-version"]).strip()
             version = requested_version or workload.latest_version()
             try:
@@ -154,6 +209,7 @@ class AccessBrokerCharm(ops.CharmBase):
             if not workload.healthy(port):
                 self.unit.status = ops.WaitingStatus("Broker starting or reconciliation unhealthy")
                 return False
+            workload.set_audit_access(audit_public_read)
             workload.retire_legacy_client()
             self.unit.status = ops.ActiveStatus("Broker healthy on loopback")
             if not requested_version:
@@ -174,6 +230,8 @@ class AccessBrokerCharm(ops.CharmBase):
     def _on_update_status(self, _: ops.UpdateStatusEvent) -> None:
         if self._stored.pending_refresh:
             self.unit.status = ops.MaintenanceStatus("Charm refreshed; run apply-workload")
+        elif self._audit_public_read() != self._configured_audit_public_read():
+            self._reconcile()
         elif (
             not str(self.config["workload-version"]).strip()
             and time.time() - self._stored.last_version_check >= LATEST_CHECK_SECONDS
@@ -184,6 +242,11 @@ class AccessBrokerCharm(ops.CharmBase):
             self.unit.status = ops.ActiveStatus("Broker healthy on loopback")
         elif isinstance(self.unit.status, ops.ActiveStatus):
             self.unit.status = ops.WaitingStatus("Broker unavailable or reconciliation unhealthy")
+
+    def _configured_audit_public_read(self) -> bool:
+        if not workload.CONFIG.exists():
+            return False
+        return "audit_public_read = true" in workload.CONFIG.read_text()
 
     def _tool_action(self, event: ops.ActionEvent, tool: str, arguments: dict) -> None:
         if not isinstance(self.unit.status, ops.ActiveStatus):
