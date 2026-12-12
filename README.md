@@ -9,6 +9,9 @@ loopback `/metrics` scrape and `/var/log/dwellir-juju-access-broker/audit.jsonl`
 source. Alloy ships the complete JSON audit events with Juju topology labels.
 The log can contain free-text reasons and errors; restrict access in Loki.
 The broker database and controller credentials stay private.
+The dashboard separates verified grants, denied requests, and the complete
+audit log. Its failed-attempt rate counts denied lease requests and invalid
+bearer authentication; per-key and per-subject alerting is future work.
 
 For a COS endpoint with private IP but unsuitable DNS on this one machine,
 set `private-hostname` and `private-host-ip` together. The charm writes only a
