@@ -1,9 +1,9 @@
 {
   "uid": "juju-access-broker-audit",
   "title": "Juju Access Broker: grants and audit",
-  "description": "Broker lease state and unfiltered audit events. Reasons and errors may contain sensitive operational text.",
+  "description": "Verified Juju model grants, denied attempts, and failed-request rates. The raw audit stream is separate below; reasons and errors can contain sensitive text.",
   "schemaVersion": 39,
-  "version": 1,
+  "version": 2,
   "editable": false,
   "tags": [
     "juju",
@@ -48,7 +48,7 @@
         "x": 0,
         "y": 0,
         "w": 6,
-        "h": 7
+        "h": 5
       },
       "fieldConfig": {
         "defaults": {
@@ -64,11 +64,12 @@
           "queryType": "range",
           "editorMode": "code"
         }
-      ]
+      ],
+      "description": "Number of broker leases currently active. One model/user may have several overlapping leases."
     },
     {
-      "id": 2,
-      "title": "Pending targets",
+      "id": 3,
+      "title": "Verified grants (24h)",
       "type": "stat",
       "datasource": {
         "type": "prometheus",
@@ -78,7 +79,7 @@
         "x": 6,
         "y": 0,
         "w": 6,
-        "h": 7
+        "h": 5
       },
       "fieldConfig": {
         "defaults": {
@@ -90,15 +91,16 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum(juju_access_broker_targets{state!=\"active\",juju_model_uuid=\"$juju_model_uuid\",juju_application=\"dwellir-juju-access-broker\"}) or vector(0)",
+          "expr": "sum(increase(juju_access_broker_audit_events_total{event=\"grant_verified\",juju_model_uuid=\"$juju_model_uuid\",juju_application=\"dwellir-juju-access-broker\"}[24h])) or vector(0)",
           "queryType": "range",
           "editorMode": "code"
         }
-      ]
+      ],
+      "description": "Count of grant_verified events in the last 24 hours; access was confirmed by Juju."
     },
     {
-      "id": 3,
-      "title": "Grant requests (24h)",
+      "id": 4,
+      "title": "Denied attempts (24h)",
       "type": "stat",
       "datasource": {
         "type": "prometheus",
@@ -108,7 +110,7 @@
         "x": 12,
         "y": 0,
         "w": 6,
-        "h": 7
+        "h": 5
       },
       "fieldConfig": {
         "defaults": {
@@ -120,15 +122,16 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum(increase(juju_access_broker_audit_events_total{event=\"lease_requested\",juju_model_uuid=\"$juju_model_uuid\",juju_application=\"dwellir-juju-access-broker\"}[24h])) or vector(0)",
+          "expr": "sum(increase(juju_access_broker_audit_events_total{event=~\"lease_denied|authentication_denied\",juju_model_uuid=\"$juju_model_uuid\",juju_application=\"dwellir-juju-access-broker\"}[24h])) or vector(0)",
           "queryType": "range",
           "editorMode": "code"
         }
-      ]
+      ],
+      "description": "Count of policy/controller-denied lease requests plus invalid bearer authentication attempts over 24 hours. An attempt can fail for ordinary operational reasons."
     },
     {
-      "id": 4,
-      "title": "Failed reconciliations (24h)",
+      "id": 2,
+      "title": "Failed attempts/min",
       "type": "stat",
       "datasource": {
         "type": "prometheus",
@@ -138,11 +141,11 @@
         "x": 18,
         "y": 0,
         "w": 6,
-        "h": 7
+        "h": 5
       },
       "fieldConfig": {
         "defaults": {
-          "unit": "short"
+          "unit": "reqpm"
         },
         "overrides": []
       },
@@ -150,15 +153,16 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum(increase(juju_access_broker_audit_events_total{event=\"reconcile_failed\",juju_model_uuid=\"$juju_model_uuid\",juju_application=\"dwellir-juju-access-broker\"}[24h])) or vector(0)",
+          "expr": "sum(rate(juju_access_broker_audit_events_total{event=~\"lease_denied|authentication_denied\",juju_model_uuid=\"$juju_model_uuid\",juju_application=\"dwellir-juju-access-broker\"}[5m])) * 60 or vector(0)",
           "queryType": "range",
           "editorMode": "code"
         }
-      ]
+      ],
+      "description": "Five-minute moving rate of lease_denied and authentication_denied events, converted from per second to per minute. This is a signal for review, not an alert."
     },
     {
       "id": 5,
-      "title": "Audit event flow",
+      "title": "Failed attempts by type/min",
       "type": "timeseries",
       "datasource": {
         "type": "prometheus",
@@ -166,13 +170,13 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 7,
+        "y": 5,
         "w": 24,
         "h": 8
       },
       "fieldConfig": {
         "defaults": {
-          "unit": "short"
+          "unit": "reqpm"
         },
         "overrides": []
       },
@@ -180,15 +184,380 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum by (event) (rate(juju_access_broker_audit_events_total{juju_model_uuid=\"$juju_model_uuid\",juju_application=\"dwellir-juju-access-broker\"}[5m]))",
+          "expr": "sum by (event) (rate(juju_access_broker_audit_events_total{event=~\"lease_denied|authentication_denied\",juju_model_uuid=\"$juju_model_uuid\",juju_application=\"dwellir-juju-access-broker\"}[5m])) * 60",
           "queryType": "range",
           "editorMode": "code"
+        }
+      ],
+      "description": "Five-minute rate, split between denied lease requests and invalid bearer authentication. Grant pending and reconciliation failures are separate operational events. Per-key and per-subject rates are future work."
+    },
+    {
+      "id": 7,
+      "title": "Opened models",
+      "description": "One row per grant_verified event with full context. Requested by is the broker key subject; Recipient is the Juju user. Only grants recorded by broker 0.1.12 or later have all columns; earlier events remain in the full audit log.",
+      "type": "table",
+      "datasource": {
+        "type": "loki",
+        "uid": "${lokids}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 13,
+        "w": 24,
+        "h": 10
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Controller"
+            },
+            "properties": [
+              {
+                "id": "description",
+                "value": "Juju controller containing the requested model."
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Model"
+            },
+            "properties": [
+              {
+                "id": "description",
+                "value": "Owner/model name supplied to or resolved by the broker."
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Recipient"
+            },
+            "properties": [
+              {
+                "id": "description",
+                "value": "Juju user receiving or requesting the model grant."
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Granted role"
+            },
+            "properties": [
+              {
+                "id": "description",
+                "value": "Effective Juju role after verification; overlapping leases can raise it."
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Lease role"
+            },
+            "properties": [
+              {
+                "id": "description",
+                "value": "Role requested by this individual lease."
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Requested by"
+            },
+            "properties": [
+              {
+                "id": "description",
+                "value": "Broker API key subject that made the request."
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Key ID"
+            },
+            "properties": [
+              {
+                "id": "description",
+                "value": "Identifier of the broker API key; never the bearer token."
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Reason"
+            },
+            "properties": [
+              {
+                "id": "description",
+                "value": "Operator-provided justification for the approved lease."
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Lease ID"
+            },
+            "properties": [
+              {
+                "id": "description",
+                "value": "Identifier linking this grant to its release and expiry events."
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "{juju_model_uuid=\"$juju_model_uuid\",juju_application=\"dwellir-juju-access-broker\",log_source=\"audit\"} | json | event=\"grant_verified\" | detail_model_name != \"\" | line_format `{\"controller\":{{ printf \"%q\" (or .detail_controller \"\") }},\"model\":{{ printf \"%q\" (or .detail_model_name \"\") }},\"recipient\":{{ printf \"%q\" (or .detail_juju_user \"\") }},\"granted_role\":{{ printf \"%q\" (or .detail_role \"\") }},\"lease_role\":{{ printf \"%q\" (or .detail_requested_role \"\") }},\"requested_by\":{{ printf \"%q\" (or .subject \"\") }},\"key_id\":{{ printf \"%q\" (or .key_id \"\") }},\"reason\":{{ printf \"%q\" (or .detail_reason \"\") }},\"lease_id\":{{ printf \"%q\" (or .lease_id \"\") }}}`",
+          "queryType": "range",
+          "editorMode": "code",
+          "maxLines": 200
+        }
+      ],
+      "transformations": [
+        {
+          "id": "extractFields",
+          "options": {
+            "format": "json",
+            "replace": false,
+            "source": "Line"
+          }
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Line": true,
+              "id": true,
+              "labels": true,
+              "ts": true,
+              "tsNs": true,
+              "labelTypes": true
+            },
+            "includeByName": {},
+            "indexByName": {
+              "controller": 1,
+              "model": 2,
+              "recipient": 3,
+              "granted_role": 4,
+              "lease_role": 5,
+              "requested_by": 6,
+              "key_id": 7,
+              "reason": 8,
+              "lease_id": 9,
+              "Time": 0
+            },
+            "renameByName": {
+              "controller": "Controller",
+              "model": "Model",
+              "recipient": "Recipient",
+              "granted_role": "Granted role",
+              "lease_role": "Lease role",
+              "requested_by": "Requested by",
+              "key_id": "Key ID",
+              "reason": "Reason",
+              "lease_id": "Lease ID"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "title": "Denied attempts",
+      "description": "One row per lease_denied event. No grant was made. Request reason is the submitted justification; Denial reason is why the broker rejected it. Invalid bearer attempts have no identified subject and appear in the rate and full log only.",
+      "type": "table",
+      "datasource": {
+        "type": "loki",
+        "uid": "${lokids}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 23,
+        "w": 24,
+        "h": 10
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Controller"
+            },
+            "properties": [
+              {
+                "id": "description",
+                "value": "Juju controller containing the requested model."
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Model"
+            },
+            "properties": [
+              {
+                "id": "description",
+                "value": "Owner/model name supplied to or resolved by the broker."
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Recipient"
+            },
+            "properties": [
+              {
+                "id": "description",
+                "value": "Juju user receiving or requesting the model grant."
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Requested role"
+            },
+            "properties": [
+              {
+                "id": "description",
+                "value": "Role sought by the denied request."
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Requested by"
+            },
+            "properties": [
+              {
+                "id": "description",
+                "value": "Broker API key subject that made the request."
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Key ID"
+            },
+            "properties": [
+              {
+                "id": "description",
+                "value": "Identifier of the broker API key; never the bearer token."
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Request reason"
+            },
+            "properties": [
+              {
+                "id": "description",
+                "value": "Justification submitted with the denied request; available for new events."
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Denial reason"
+            },
+            "properties": [
+              {
+                "id": "description",
+                "value": "Policy, validation, or controller condition that rejected the request."
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "{juju_model_uuid=\"$juju_model_uuid\",juju_application=\"dwellir-juju-access-broker\",log_source=\"audit\"} | json | event=\"lease_denied\" | line_format `{\"controller\":{{ printf \"%q\" (or .detail_controller \"\") }},\"model\":{{ printf \"%q\" (or .detail_model \"\") }},\"recipient\":{{ printf \"%q\" (or .detail_juju_user \"\") }},\"requested_role\":{{ printf \"%q\" (or .detail_role \"\") }},\"requested_by\":{{ printf \"%q\" (or .subject \"\") }},\"key_id\":{{ printf \"%q\" (or .key_id \"\") }},\"request_reason\":{{ printf \"%q\" (or .detail_request_reason \"\") }},\"denial_reason\":{{ printf \"%q\" (or .detail_reason \"\") }}}`",
+          "queryType": "range",
+          "editorMode": "code",
+          "maxLines": 200
+        }
+      ],
+      "transformations": [
+        {
+          "id": "extractFields",
+          "options": {
+            "format": "json",
+            "replace": false,
+            "source": "Line"
+          }
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Line": true,
+              "id": true,
+              "labels": true,
+              "ts": true,
+              "tsNs": true,
+              "labelTypes": true
+            },
+            "includeByName": {},
+            "indexByName": {
+              "controller": 1,
+              "model": 2,
+              "recipient": 3,
+              "requested_role": 4,
+              "requested_by": 5,
+              "key_id": 6,
+              "request_reason": 7,
+              "denial_reason": 8,
+              "Time": 0
+            },
+            "renameByName": {
+              "controller": "Controller",
+              "model": "Model",
+              "recipient": "Recipient",
+              "requested_role": "Requested role",
+              "requested_by": "Requested by",
+              "key_id": "Key ID",
+              "request_reason": "Request reason",
+              "denial_reason": "Denial reason"
+            }
+          }
         }
       ]
     },
     {
       "id": 6,
-      "title": "Audit events: grants, releases, denials and errors",
+      "title": "Full audit log",
       "type": "logs",
       "datasource": {
         "type": "loki",
@@ -196,9 +565,9 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 15,
+        "y": 33,
         "w": 24,
-        "h": 13
+        "h": 11
       },
       "fieldConfig": {
         "defaults": {
@@ -220,7 +589,8 @@
           "queryType": "range",
           "editorMode": "code"
         }
-      ]
+      ],
+      "description": "Unfiltered audit JSONL, including grants, denials, releases, key management, and reconciliation. Use this for event types or historical details absent from the tables. Reasons and errors may be sensitive."
     }
   ]
 }
