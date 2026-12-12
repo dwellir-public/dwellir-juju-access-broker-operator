@@ -119,6 +119,36 @@ def test_host_uuid_is_added_when_policy_has_no_blacklist() -> None:
     assert tomllib.loads(rendered)["blacklist"]["uuids"] == ["11111111-2222-4333-8444-555555555555"]
 
 
+def test_audit_read_setting_is_explicit_and_defaults_private() -> None:
+    args = (
+        "example-controller",
+        "access-broker",
+        POLICY,
+        "operator",
+        8765,
+        "11111111-2222-4333-8444-555555555555",
+    )
+    assert tomllib.loads(workload.render_config(*args))["server"]["audit_public_read"] is False
+    assert (
+        tomllib.loads(workload.render_config(*args, audit_public_read=True))["server"][
+            "audit_public_read"
+        ]
+        is True
+    )
+
+
+def test_private_host_mapping_is_idempotent_and_removable(tmp_path, monkeypatch) -> None:
+    hosts = tmp_path / "hosts"
+    hosts.write_text("127.0.0.1 localhost\n")
+    monkeypatch.setattr(workload, "HOSTS", hosts)
+    workload.set_private_host("cos.example.test", "10.0.0.9")
+    workload.set_private_host("cos.example.test", "10.0.0.9")
+    assert hosts.read_text().count(workload.HOSTS_MARKER) == 1
+    assert "10.0.0.9 cos.example.test" in hosts.read_text()
+    workload.set_private_host("", "")
+    assert hosts.read_text() == "127.0.0.1 localhost\n"
+
+
 def test_remote_resource_url_must_be_https_mcp() -> None:
     args = (
         "example-controller",

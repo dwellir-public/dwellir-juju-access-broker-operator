@@ -16,7 +16,10 @@ def context() -> Context:
     definitions = yaml.safe_load(Path("charmcraft.yaml").read_text())
     return Context(
         AccessBrokerCharm,
-        meta={"name": "dwellir-juju-access-broker"},
+        meta={
+            "name": "dwellir-juju-access-broker",
+            "provides": definitions["provides"],
+        },
         actions=definitions["actions"],
         config=definitions["config"],
     )
