@@ -13,7 +13,7 @@ import tempfile
 import time
 import tomllib
 from pathlib import Path
-from urllib.error import URLError
+from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import urlopen
 
@@ -395,11 +395,11 @@ def install_pypi(version: str, port: int, *, force: bool = False) -> bool:
             if running:
                 run(["systemctl", "start", SERVICE])
                 for _ in range(10):
-                    if healthy(port):
+                    if responsive(port):
                         break
                     time.sleep(1)
-                if not healthy(port):
-                    raise RuntimeError("New broker version did not become healthy")
+                if not responsive(port):
+                    raise RuntimeError("New broker version did not become responsive")
         except (OSError, RuntimeError):
             if VENV.exists():
                 VENV.rename(staged)
@@ -540,6 +540,17 @@ def healthy(port: int) -> bool:
     try:
         with urlopen(f"http://127.0.0.1:{port}/healthz", timeout=3) as response:
             return response.status == 200
+    except OSError:
+        return False
+
+
+def responsive(port: int) -> bool:
+    """Accept a running broker even when reconciliation makes /healthz degraded."""
+    try:
+        with urlopen(f"http://127.0.0.1:{port}/healthz", timeout=3) as response:
+            return response.status == 200
+    except HTTPError as exc:
+        return exc.code == 503
     except OSError:
         return False
 

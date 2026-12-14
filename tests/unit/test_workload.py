@@ -4,6 +4,7 @@ import json
 import subprocess
 import tomllib
 from io import BytesIO
+from urllib.error import HTTPError
 
 import pytest
 
@@ -306,7 +307,7 @@ def test_pypi_install_restores_old_venv_on_failed_health(tmp_path, monkeypatch) 
     monkeypatch.setattr(workload, "DATA", tmp_path)
     monkeypatch.setattr(workload, "UNIT", unit)
     monkeypatch.setattr(workload, "CONFIG", config)
-    monkeypatch.setattr(workload, "healthy", lambda port: False)
+    monkeypatch.setattr(workload, "responsive", lambda port: False)
     monkeypatch.setattr(workload.time, "sleep", lambda seconds: None)
     calls = []
 
@@ -321,11 +322,57 @@ def test_pypi_install_restores_old_venv_on_failed_health(tmp_path, monkeypatch) 
         return ""
 
     monkeypatch.setattr(workload, "run", fake_run)
-    with pytest.raises(RuntimeError, match="did not become healthy"):
+    with pytest.raises(RuntimeError, match="did not become responsive"):
         workload.install_pypi("0.1.2", 8765)
     assert (venv / "old").read_text() == "old"
     assert calls.count(["systemctl", "start", workload.SERVICE]) == 2
     assert not workload.source_marker().exists()
+
+
+def test_pypi_install_accepts_running_service_with_degraded_reconciliation(
+    tmp_path, monkeypatch
+) -> None:
+    root = tmp_path / "root"
+    root.mkdir()
+    venv = root / ".venv"
+    venv.mkdir()
+    (venv / "old").write_text("old")
+    unit = tmp_path / "broker.service"
+    unit.touch()
+    config = tmp_path / "config.toml"
+    config.touch()
+    monkeypatch.setattr(workload, "ROOT", root)
+    monkeypatch.setattr(workload, "VENV", venv)
+    monkeypatch.setattr(workload, "DATA", tmp_path)
+    monkeypatch.setattr(workload, "UNIT", unit)
+    monkeypatch.setattr(workload, "CONFIG", config)
+    monkeypatch.setattr(workload, "healthy", lambda port: False)
+    monkeypatch.setattr(workload, "responsive", lambda port: True)
+
+    def fake_run(argv, **kwargs):
+        if argv[:3] == ["/usr/bin/python3.12", "-m", "venv"]:
+            path = workload.Path(argv[3])
+            path.mkdir()
+            (path / "bin").mkdir()
+            (path / "new").write_text("new")
+        if "importlib.metadata" in " ".join(argv):
+            return "0.1.2"
+        return ""
+
+    monkeypatch.setattr(workload, "run", fake_run)
+    monkeypatch.setattr(workload, "write_private", lambda path, value: path.write_text(value))
+    assert workload.install_pypi("0.1.2", 8765)
+    assert (venv / "new").exists()
+    assert workload.source_marker().read_text().strip() == "pypi:0.1.2"
+
+
+def test_503_health_endpoint_is_responsive_but_not_healthy(monkeypatch) -> None:
+    def degraded(*_args, **_kwargs):
+        raise HTTPError("http://127.0.0.1:8765/healthz", 503, "degraded", None, None)
+
+    monkeypatch.setattr(workload, "urlopen", degraded)
+    assert workload.responsive(8765)
+    assert not workload.healthy(8765)
 
 
 def test_operator_key_has_reserved_name(tmp_path, monkeypatch) -> None:
