@@ -17,6 +17,9 @@ recipient Juju users or `["*"]` for all registered controller users;
 login access. `controllers` lists aliases; `model_patterns` lists eligible
 controller-qualified model globs; `roles` lists allowed `read`, `write`, or
 `admin` model grants. Prefer exact models and users for production.
+Optional `deny_model_patterns` lists controller-qualified globs excluded from
+that subject's `model_patterns`. Denials take precedence and leave other
+subjects unaffected. The global blacklist and built-in protections still apply.
 
 `max_ttl_seconds` caps finite leases at no more than one day.
 `allow_forever = true` permits indefinite leases through direct MCP requests;

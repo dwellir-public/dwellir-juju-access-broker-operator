@@ -84,6 +84,25 @@ def test_render_config_has_isolated_clients_for_two_controllers() -> None:
     )
 
 
+def test_render_config_preserves_subject_model_denials() -> None:
+    policy = POLICY.replace(
+        'model_patterns = ["example-controller:operator/example-model"]',
+        'model_patterns = ["example-controller:*"]\n'
+        'deny_model_patterns = ["example-controller:operator/infra-*"]',
+    )
+    rendered = workload.render_config(
+        "example-controller",
+        "access-broker",
+        policy,
+        "operator",
+        8765,
+        "11111111-2222-4333-8444-555555555555",
+    )
+    assert tomllib.loads(rendered)["subjects"][0]["deny_model_patterns"] == [
+        "example-controller:operator/infra-*"
+    ]
+
+
 def test_render_blocks_server_override() -> None:
     host_uuid = "11111111-2222-4333-8444-555555555555"
     rendered = workload.render_config(

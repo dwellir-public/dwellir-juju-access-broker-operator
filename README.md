@@ -1,5 +1,23 @@
 # Dwellir Juju Access Broker operator
 
+## Configuration
+
+| Option | Purpose |
+| --- | --- |
+| `controller-name` | Alias of the primary registered Juju controller. Required. |
+| `controller-auth-secret` | Juju secret containing `username`, `password`, and `controllers-yaml` for the primary broker login. Required. |
+| `additional-controller-auth-secrets` | JSON object mapping extra controller aliases to their Juju secret IDs. Default: `{}`. |
+| `policy` | Secret-free TOML `[blacklist]` and `[[subjects]]` policy. Required; see [Policy](POLICY.md). |
+| `operator-subject` | Subject used by the charm's Juju actions. Required; its API key stays on the unit. |
+| `listen-port` | Broker loopback MCP and metrics listener. Default: `8765`. |
+| `resource-url` | Private HTTPS MCP URL ending in `/mcp`; empty uses loopback. |
+| `workload-version` | Exact PyPI package version to pin; empty follows the latest release. |
+| `private-hostname` | Optional hostname entered in `/etc/hosts` for a private endpoint. Set with `private-host-ip`. |
+| `private-host-ip` | IP paired with `private-hostname`; useful when this VM cannot resolve a private COS hostname. |
+
+The broker's generated `[server]` and `[controllers]` fields are documented in
+the [package configuration reference](https://github.com/dwellir-public/dwellir-juju-access-broker/blob/HEAD/CONFIGURATION.md).
+
 ## Observability
 
 Relate one `alloy-sub` subordinate to `machine-observability` and `juju-info`,
