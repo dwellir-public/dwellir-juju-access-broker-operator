@@ -205,7 +205,9 @@ class AccessBrokerCharm(ops.CharmBase):
             # Neither process may read a key intended for the other endpoint.
             if changed or linear_key is None:
                 workload.LINEAR_KEY.unlink(missing_ok=True)
+            restart_marker = workload.restart_marker()
             if changed:
+                workload.write_private(restart_marker, "")
                 candidate.replace(workload.CONFIG)
             else:
                 candidate.unlink()
@@ -213,12 +215,11 @@ class AccessBrokerCharm(ops.CharmBase):
             workload.ensure_operator_key(subject)
             workload.write_private(subject_file, subject + "\n")
             workload.install_unit(controller)
-            # A missing key also covers retries after an interrupted config change.
-            needs_key = linear_key is not None and not workload.LINEAR_KEY.exists()
-            if changed or needs_key or not workload.healthy(port):
+            if restart_marker.exists() or not workload.healthy(port):
                 workload.run(["systemctl", "restart", workload.SERVICE])
             if linear_key is not None:
                 workload.write_private(workload.LINEAR_KEY, linear_key + "\n")
+            restart_marker.unlink(missing_ok=True)
             for _ in range(10):
                 if workload.healthy(port):
                     break
@@ -247,7 +248,9 @@ class AccessBrokerCharm(ops.CharmBase):
     def _on_update_status(self, _: ops.UpdateStatusEvent) -> None:
         if self._stored.pending_refresh:
             self.unit.status = ops.MaintenanceStatus("Charm refreshed; run apply-workload")
-        elif self._audit_public_read() != self._configured_audit_public_read():
+        elif workload.restart_marker().exists() or (
+            self._audit_public_read() != self._configured_audit_public_read()
+        ):
             self._reconcile()
         elif (
             not str(self.config["workload-version"]).strip()

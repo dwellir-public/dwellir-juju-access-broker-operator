@@ -221,7 +221,17 @@ def test_feedback_secret_lifecycle(tmp_path, monkeypatch, caplog) -> None:
     state = ctx.run(ctx.on.config_changed(), replace(state, config=options))
     assert key.exists()
     disabled = {**options, "feedback-enabled": False}
-    state = ctx.run(ctx.on.config_changed(), replace(state, config=disabled, secrets=[auth]))
+    workload.broker_cli.side_effect = RuntimeError("Database unavailable")
+    failed = ctx.run(ctx.on.config_changed(), replace(state, config=disabled, secrets=[auth]))
+    assert isinstance(failed.unit_status, BlockedStatus)
+    workload.broker_cli.side_effect = None
+    run.reset_mock()
+    state = ctx.run(ctx.on.update_status(), failed)
+    run.assert_called_with(["systemctl", "restart", workload.SERVICE])
     assert isinstance(state.unit_status, ActiveStatus)
     assert "feedback" not in tomllib.loads(config.read_text())
     assert not key.exists()
+
+    run.reset_mock()
+    ctx.run(ctx.on.update_status(), state)
+    run.assert_not_called()

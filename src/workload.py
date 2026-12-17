@@ -80,6 +80,11 @@ def source_marker() -> Path:
     return DATA / "installed-source"
 
 
+def restart_marker() -> Path:
+    """Track a configuration installed on disk but awaiting broker restart."""
+    return DATA / "restart-pending"
+
+
 def run(argv: list[str], *, input_text: str | None = None, user: str | None = None) -> str:
     """Run an argument vector without a shell or secret-bearing error text."""
     if user:

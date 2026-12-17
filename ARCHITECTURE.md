@@ -16,6 +16,12 @@ before replacing the configuration. It installs the new key after the
 restart so the previous endpoint cannot receive it. Reports stay local
 while the key is absent. The file stays absent when forwarding stops.
 
+Before replacing the configuration, the charm sets a private
+`restart-pending` marker in the broker data directory. It clears the marker
+after the restart and any key installation. If setup fails, the next
+`update-status` retries the change even with a pinned broker version.
+A pending charm refresh still requires `apply-workload`.
+
 Charm refresh does not restart the broker. It marks the workload pending until `apply-workload`. Changes to config or secret are validated and applied by the charm. The service has no reload interface, so a valid broker config change restarts it. The model must grant the controller secret to the application before installation completes.
 
 An empty `workload-version` resolves PyPI's latest release at setup and on periodic `update-status` checks, no more than once an hour. An exact version holds that release until the config changes. The charm installs into a staged virtual environment, verifies the version, and swaps it into service. A failed health check restores the previous environment. PyPI installs require outbound HTTPS and resolve dependencies from the index. If a latest-version lookup fails, an already healthy broker stays running and the charm retries at a later check. The service has no public listener. A private HTTPS proxy may expose MCP with bearer authentication; public exposure is unsupported.
