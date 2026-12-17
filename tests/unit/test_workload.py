@@ -1,6 +1,7 @@
 """Pure policy and secret-boundary checks."""
 
 import json
+import os
 import subprocess
 import tomllib
 from io import BytesIO
@@ -82,6 +83,22 @@ def test_render_config_has_isolated_clients_for_two_controllers() -> None:
         controllers["example-controller"]["password_file"]
         != controllers["second-controller"]["password_file"]
     )
+
+
+def test_log_directory_remains_readable_during_related_reconciliation(
+    tmp_path, monkeypatch
+) -> None:
+    logdir = tmp_path / "audit"
+    monkeypatch.setattr(workload, "LOGDIR", logdir)
+    monkeypatch.setattr(workload.os, "chown", lambda *_: None)
+    monkeypatch.setattr(
+        workload.pwd, "getpwnam", lambda _: type("User", (), {"pw_uid": 1, "pw_gid": 1})()
+    )
+    workload.prepare_log_directory(False)
+    assert os.stat(logdir).st_mode & 0o777 == 0o700
+    workload.prepare_log_directory(True)
+    workload.prepare_log_directory(True)
+    assert os.stat(logdir).st_mode & 0o777 == 0o755
 
 
 def test_render_config_preserves_subject_model_denials() -> None:

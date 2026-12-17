@@ -25,6 +25,10 @@ then relate its `send-loki-logs` and `send-remote-write` endpoints to COS Loki
 and Prometheus-compatible remote-write offers. The charm declares its own
 loopback `/metrics` scrape and `/var/log/dwellir-juju-access-broker/audit.jsonl`
 source. Alloy ships the complete JSON audit events with Juju topology labels.
+While the relation and collector are healthy, charm reconciliation preserves
+Alloy's read access to the audit directory so the file tail does not restart.
+Dashboard tables show the broker's UTC event time, which can differ from Loki
+receipt time if an older file is replayed.
 The log can contain free-text reasons and errors; restrict access in Loki.
 The broker database and controller credentials stay private.
 The dashboard separates verified grants, denied requests, and the complete
