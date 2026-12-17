@@ -210,6 +210,10 @@
         "defaults": {},
         "overrides": [
           {
+            "matcher": {"id": "byName", "options": "Audit sequence"},
+            "properties": [{"id": "description", "value": "Unique sequence in the broker audit log; repeated Loki copies are grouped."}]
+          },
+          {
             "matcher": {"id": "byName", "options": "Occurred (UTC)"},
             "properties": [{"id": "description", "value": "Original UTC time recorded by the broker, independent of Loki ingestion."}]
           },
@@ -330,7 +334,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "{juju_model_uuid=\"$juju_model_uuid\",juju_application=\"dwellir-juju-access-broker\",log_source=\"audit\"} | json | event=\"grant_verified\" | detail_model_name != \"\" | line_format `{\"occurred_at\":{{ printf \"%q\" (or .timestamp \"\") }},\"controller\":{{ printf \"%q\" (or .detail_controller \"\") }},\"model\":{{ printf \"%q\" (or .detail_model_name \"\") }},\"recipient\":{{ printf \"%q\" (or .detail_juju_user \"\") }},\"granted_role\":{{ printf \"%q\" (or .detail_role \"\") }},\"lease_role\":{{ printf \"%q\" (or .detail_requested_role \"\") }},\"requested_by\":{{ printf \"%q\" (or .subject \"\") }},\"key_id\":{{ printf \"%q\" (or .key_id \"\") }},\"reason\":{{ printf \"%q\" (or .detail_reason \"\") }},\"lease_id\":{{ printf \"%q\" (or .lease_id \"\") }}}`",
+          "expr": "{juju_model_uuid=\"$juju_model_uuid\",juju_application=\"dwellir-juju-access-broker\",log_source=\"audit\"} | json | at >= ${__from:date:seconds} | at <= ${__to:date:seconds}.999999 | event=\"grant_verified\" | detail_model_name != \"\" | line_format `{\"sequence\":{{ printf \"%q\" (or .sequence \"\") }},\"occurred_at\":{{ printf \"%q\" (or .timestamp \"\") }},\"controller\":{{ printf \"%q\" (or .detail_controller \"\") }},\"model\":{{ printf \"%q\" (or .detail_model_name \"\") }},\"recipient\":{{ printf \"%q\" (or .detail_juju_user \"\") }},\"granted_role\":{{ printf \"%q\" (or .detail_role \"\") }},\"lease_role\":{{ printf \"%q\" (or .detail_requested_role \"\") }},\"requested_by\":{{ printf \"%q\" (or .subject \"\") }},\"key_id\":{{ printf \"%q\" (or .key_id \"\") }},\"reason\":{{ printf \"%q\" (or .detail_reason \"\") }},\"lease_id\":{{ printf \"%q\" (or .lease_id \"\") }}}`",
           "queryType": "range",
           "editorMode": "code",
           "maxLines": 200
@@ -343,6 +347,24 @@
             "format": "json",
             "replace": false,
             "source": "Line"
+          }
+        },
+        {
+          "id": "groupBy",
+          "options": {
+            "fields": {
+              "sequence": {"aggregations": [], "operation": "groupby"},
+              "occurred_at": {"aggregations": [], "operation": "groupby"},
+              "controller": {"aggregations": [], "operation": "groupby"},
+              "model": {"aggregations": [], "operation": "groupby"},
+              "recipient": {"aggregations": [], "operation": "groupby"},
+              "granted_role": {"aggregations": [], "operation": "groupby"},
+              "lease_role": {"aggregations": [], "operation": "groupby"},
+              "requested_by": {"aggregations": [], "operation": "groupby"},
+              "key_id": {"aggregations": [], "operation": "groupby"},
+              "reason": {"aggregations": [], "operation": "groupby"},
+              "lease_id": {"aggregations": [], "operation": "groupby"}
+            }
           }
         },
         {
@@ -372,10 +394,12 @@
               "key_id": 7,
               "reason": 8,
               "lease_id": 9,
-              "occurred_at": 0
+              "occurred_at": 0,
+              "sequence": 10
             },
             "renameByName": {
               "occurred_at": "Occurred (UTC)",
+              "sequence": "Audit sequence",
               "controller": "Controller",
               "model": "Model",
               "recipient": "Recipient",
@@ -408,6 +432,10 @@
       "fieldConfig": {
         "defaults": {},
         "overrides": [
+          {
+            "matcher": {"id": "byName", "options": "Audit sequence"},
+            "properties": [{"id": "description", "value": "Unique sequence in the broker audit log; repeated Loki copies are grouped."}]
+          },
           {
             "matcher": {"id": "byName", "options": "Occurred (UTC)"},
             "properties": [{"id": "description", "value": "Original UTC time recorded by the broker, independent of Loki ingestion."}]
@@ -517,7 +545,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "{juju_model_uuid=\"$juju_model_uuid\",juju_application=\"dwellir-juju-access-broker\",log_source=\"audit\"} | json | event=\"lease_denied\" | line_format `{\"occurred_at\":{{ printf \"%q\" (or .timestamp \"\") }},\"controller\":{{ printf \"%q\" (or .detail_controller \"\") }},\"model\":{{ printf \"%q\" (or .detail_model \"\") }},\"recipient\":{{ printf \"%q\" (or .detail_juju_user \"\") }},\"requested_role\":{{ printf \"%q\" (or .detail_role \"\") }},\"requested_by\":{{ printf \"%q\" (or .subject \"\") }},\"key_id\":{{ printf \"%q\" (or .key_id \"\") }},\"request_reason\":{{ printf \"%q\" (or .detail_request_reason \"\") }},\"denial_reason\":{{ printf \"%q\" (or .detail_reason \"\") }}}`",
+          "expr": "{juju_model_uuid=\"$juju_model_uuid\",juju_application=\"dwellir-juju-access-broker\",log_source=\"audit\"} | json | at >= ${__from:date:seconds} | at <= ${__to:date:seconds}.999999 | event=\"lease_denied\" | line_format `{\"sequence\":{{ printf \"%q\" (or .sequence \"\") }},\"occurred_at\":{{ printf \"%q\" (or .timestamp \"\") }},\"controller\":{{ printf \"%q\" (or .detail_controller \"\") }},\"model\":{{ printf \"%q\" (or .detail_model \"\") }},\"recipient\":{{ printf \"%q\" (or .detail_juju_user \"\") }},\"requested_role\":{{ printf \"%q\" (or .detail_role \"\") }},\"requested_by\":{{ printf \"%q\" (or .subject \"\") }},\"key_id\":{{ printf \"%q\" (or .key_id \"\") }},\"request_reason\":{{ printf \"%q\" (or .detail_request_reason \"\") }},\"denial_reason\":{{ printf \"%q\" (or .detail_reason \"\") }}}`",
           "queryType": "range",
           "editorMode": "code",
           "maxLines": 200
@@ -530,6 +558,23 @@
             "format": "json",
             "replace": false,
             "source": "Line"
+          }
+        },
+        {
+          "id": "groupBy",
+          "options": {
+            "fields": {
+              "sequence": {"aggregations": [], "operation": "groupby"},
+              "occurred_at": {"aggregations": [], "operation": "groupby"},
+              "controller": {"aggregations": [], "operation": "groupby"},
+              "model": {"aggregations": [], "operation": "groupby"},
+              "recipient": {"aggregations": [], "operation": "groupby"},
+              "requested_role": {"aggregations": [], "operation": "groupby"},
+              "requested_by": {"aggregations": [], "operation": "groupby"},
+              "key_id": {"aggregations": [], "operation": "groupby"},
+              "request_reason": {"aggregations": [], "operation": "groupby"},
+              "denial_reason": {"aggregations": [], "operation": "groupby"}
+            }
           }
         },
         {
@@ -558,10 +603,12 @@
               "key_id": 6,
               "request_reason": 7,
               "denial_reason": 8,
-              "occurred_at": 0
+              "occurred_at": 0,
+              "sequence": 9
             },
             "renameByName": {
               "occurred_at": "Occurred (UTC)",
+              "sequence": "Audit sequence",
               "controller": "Controller",
               "model": "Model",
               "recipient": "Recipient",
@@ -606,7 +653,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "{juju_model_uuid=\"$juju_model_uuid\",juju_application=\"dwellir-juju-access-broker\",log_source=\"audit\"} | json",
+          "expr": "{juju_model_uuid=\"$juju_model_uuid\",juju_application=\"dwellir-juju-access-broker\",log_source=\"audit\"} | json | at >= ${__from:date:seconds} | at <= ${__to:date:seconds}.999999",
           "queryType": "range",
           "editorMode": "code"
         }
