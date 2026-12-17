@@ -154,10 +154,10 @@ class AccessBrokerCharm(ops.CharmBase):
                 audit_public_read,
             )
             linear_key = None
-            if self.config["feedback-enabled"]:
-                linear_secret = str(self.config.get("feedback-linear-api-key-secret") or "")
-                config += workload.render_feedback(
-                    int(self.config["feedback-max-per-hour"]),
+            if self.config["linear-feedback-enabled"]:
+                linear_secret = str(self.config.get("linear-feedback-api-key-secret") or "")
+                config += workload.render_linear_feedback(
+                    int(self.config["linear-feedback-max-per-hour"]),
                     self.config if linear_secret else None,
                 )
                 if linear_secret:

@@ -155,15 +155,15 @@ def test_feedback_secret_lifecycle(tmp_path, monkeypatch, caplog) -> None:
         "workload-version": "0.1.2",
         "operator-subject": "operator",
         "policy": Path("policy.toml").read_text(),
-        "feedback-enabled": True,
-        "feedback-linear-api-key-secret": linear.id,
-        "feedback-linear-team-id": "example-team",
+        "linear-feedback-enabled": True,
+        "linear-feedback-api-key-secret": linear.id,
+        "linear-feedback-team-id": "example-team",
     }
     ctx = context()
     state = ctx.run(ctx.on.config_changed(), State(config=options, secrets=[auth, linear]))
     assert isinstance(state.unit_status, ActiveStatus)
     original = config.read_text()
-    assert tomllib.loads(original)["feedback"]["linear"]["api_key_file"] == str(key)
+    assert tomllib.loads(original)["linear_feedback"]["api_key_file"] == str(key)
     assert "first-value" not in original and linear.id not in original
     assert key.read_text() == "first-value\n"
     assert key.stat().st_mode & 0o777 == 0o600
@@ -187,7 +187,7 @@ def test_feedback_secret_lifecycle(tmp_path, monkeypatch, caplog) -> None:
     run.side_effect = RuntimeError("Broker rejected candidate")
     rerouted = replace(
         state,
-        config={**options, "feedback-linear-api-url": "https://linear.example.org/graphql"},
+        config={**options, "linear-feedback-api-url": "https://linear.example.org/graphql"},
         secrets=[auth, linear],
     )
     rejected = ctx.run(ctx.on.config_changed(), rerouted)
@@ -213,14 +213,17 @@ def test_feedback_secret_lifecycle(tmp_path, monkeypatch, caplog) -> None:
     run.side_effect = None
 
     local = options.copy()
-    del local["feedback-linear-api-key-secret"]
+    del local["linear-feedback-api-key-secret"]
     state = ctx.run(ctx.on.config_changed(), replace(state, config=local))
-    assert tomllib.loads(config.read_text())["feedback"] == {"enabled": True, "max_per_hour": 20}
+    assert tomllib.loads(config.read_text())["linear_feedback"] == {
+        "enabled": True,
+        "max_per_hour": 20,
+    }
     assert not key.exists()
 
     state = ctx.run(ctx.on.config_changed(), replace(state, config=options))
     assert key.exists()
-    disabled = {**options, "feedback-enabled": False}
+    disabled = {**options, "linear-feedback-enabled": False}
     workload.broker_cli.side_effect = RuntimeError("Database unavailable")
     failed = ctx.run(ctx.on.config_changed(), replace(state, config=disabled, secrets=[auth]))
     assert isinstance(failed.unit_status, BlockedStatus)
@@ -229,7 +232,7 @@ def test_feedback_secret_lifecycle(tmp_path, monkeypatch, caplog) -> None:
     state = ctx.run(ctx.on.update_status(), failed)
     run.assert_called_with(["systemctl", "restart", workload.SERVICE])
     assert isinstance(state.unit_status, ActiveStatus)
-    assert "feedback" not in tomllib.loads(config.read_text())
+    assert "linear_feedback" not in tomllib.loads(config.read_text())
     assert not key.exists()
 
     run.reset_mock()

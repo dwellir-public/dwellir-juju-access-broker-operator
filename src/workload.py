@@ -195,17 +195,17 @@ def linear_api_key(content: dict[str, str]) -> str:
     return key
 
 
-def render_feedback(max_per_hour: int, linear: Mapping[str, object] | None = None) -> str:
-    """Render enabled feedback with optional Linear routing from charm options."""
+def render_linear_feedback(max_per_hour: int, linear: Mapping[str, object] | None = None) -> str:
+    """Render enabled linear feedback with optional Linear routing from charm options."""
     if not 1 <= max_per_hour <= 1000:
-        raise ValueError("feedback-max-per-hour must be between 1 and 1000")
-    section = f"\n[feedback]\nenabled = true\nmax_per_hour = {max_per_hour}\n"
+        raise ValueError("linear-feedback-max-per-hour must be between 1 and 1000")
+    section = f"\n[linear_feedback]\nenabled = true\nmax_per_hour = {max_per_hour}\n"
     if linear is None:
         return section
 
-    section += f"\n[feedback.linear]\napi_key_file = {json.dumps(str(LINEAR_KEY))}\n"
+    section += f"api_key_file = {json.dumps(str(LINEAR_KEY))}\n"
     for field in ("team", "project", "assignee", "state"):
-        option = f"feedback-linear-{field}-id"
+        option = f"linear-feedback-{field}-id"
         value = str(linear[option]).strip()
         if not value and field != "team":
             continue
@@ -213,15 +213,15 @@ def render_feedback(max_per_hour: int, linear: Mapping[str, object] | None = Non
             raise ValueError(f"{option} must be a Linear identifier")
         section += f"{field}_id = {json.dumps(value)}\n"
     try:
-        labels = json.loads(str(linear["feedback-linear-label-ids"]))
+        labels = json.loads(str(linear["linear-feedback-label-ids"]))
     except json.JSONDecodeError:
-        raise ValueError("feedback-linear-label-ids must be a JSON array") from None
+        raise ValueError("linear-feedback-label-ids must be a JSON array") from None
     if not isinstance(labels, list) or not all(
         isinstance(label, str) and LINEAR_ID_RE.fullmatch(label) for label in labels
     ):
-        raise ValueError("feedback-linear-label-ids must be an array of Linear identifiers")
+        raise ValueError("linear-feedback-label-ids must be an array of Linear identifiers")
     section += f"label_ids = {json.dumps(labels)}\n"
-    url = str(linear["feedback-linear-api-url"]).strip()
+    url = str(linear["linear-feedback-api-url"]).strip()
     if url:
         parts = urlsplit(url)
         if (
@@ -235,7 +235,7 @@ def render_feedback(max_per_hour: int, linear: Mapping[str, object] | None = Non
                 or (parts.scheme == "http" and parts.hostname in {"localhost", "127.0.0.1"})
             )
         ):
-            raise ValueError("feedback-linear-api-url must use HTTPS or loopback HTTP")
+            raise ValueError("linear-feedback-api-url must use HTTPS or loopback HTTP")
         section += f"api_url = {json.dumps(url)}\n"
     return section
 

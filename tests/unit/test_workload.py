@@ -429,18 +429,19 @@ def test_operator_key_has_reserved_name(tmp_path, monkeypatch) -> None:
     ]
 
 
-def test_feedback_linear_routing() -> None:
+def test_linear_feedback_routing() -> None:
     options = {
-        "feedback-linear-team-id": "example-team",
-        "feedback-linear-project-id": "example-project",
-        "feedback-linear-assignee-id": "example-user",
-        "feedback-linear-state-id": "example-state",
-        "feedback-linear-label-ids": '["label-one", "label-two"]',
-        "feedback-linear-api-url": "http://127.0.0.1:8080/graphql",
+        "linear-feedback-team-id": "example-team",
+        "linear-feedback-project-id": "example-project",
+        "linear-feedback-assignee-id": "example-user",
+        "linear-feedback-state-id": "example-state",
+        "linear-feedback-label-ids": '["label-one", "label-two"]',
+        "linear-feedback-api-url": "http://127.0.0.1:8080/graphql",
     }
-    feedback = tomllib.loads(workload.render_feedback(1000, options))["feedback"]
-    assert feedback["max_per_hour"] == 1000
-    assert feedback["linear"] == {
+    feedback = tomllib.loads(workload.render_linear_feedback(1000, options))["linear_feedback"]
+    assert feedback == {
+        "enabled": True,
+        "max_per_hour": 1000,
         "api_key_file": str(workload.LINEAR_KEY),
         "team_id": "example-team",
         "project_id": "example-project",
@@ -457,14 +458,14 @@ def test_feedback_linear_routing() -> None:
         ("api-url", "http://linear.example.org/graphql"),
         ("api-url", "https://linear.example.org/graphql?query=1"),
     ):
-        with pytest.raises(ValueError, match=f"feedback-linear-{option}"):
-            workload.render_feedback(20, {**options, f"feedback-linear-{option}": value})
+        with pytest.raises(ValueError, match=f"linear-feedback-{option}"):
+            workload.render_linear_feedback(20, {**options, f"linear-feedback-{option}": value})
 
 
-def test_feedback_rejects_invalid_limits_and_keys() -> None:
+def test_linear_feedback_rejects_invalid_limits_and_keys() -> None:
     for limit in (0, 1001):
-        with pytest.raises(ValueError, match="feedback-max-per-hour"):
-            workload.render_feedback(limit)
+        with pytest.raises(ValueError, match="linear-feedback-max-per-hour"):
+            workload.render_linear_feedback(limit)
     for content in ({}, {"api-key": "  "}, {"api-key": "example\nsecond-line"}):
         with pytest.raises(ValueError, match="api-key") as exc:
             workload.linear_api_key(content)
