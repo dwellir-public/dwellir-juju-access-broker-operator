@@ -304,7 +304,15 @@ def set_private_host(hostname: str, address: str) -> None:
         HOSTS.write_text(content)
 
 
-def prepare_host() -> None:
+def prepare_log_directory(public_read: bool) -> None:
+    """Keep Alloy's directory access stable while the charm reconciles."""
+    LOGDIR.mkdir(parents=True, exist_ok=True)
+    identity = pwd.getpwnam(USER)
+    os.chown(LOGDIR, identity.pw_uid, identity.pw_gid)
+    os.chmod(LOGDIR, 0o755 if public_read else 0o700)  # noqa: S103 - Alloy traversal
+
+
+def prepare_host(*, audit_public_read: bool = False) -> None:
     """Install the runtime and create a private unprivileged service account."""
     try:
         pwd.getpwnam(USER)
@@ -322,9 +330,7 @@ def prepare_host() -> None:
     os.chmod(DATA, 0o700)
     identity = pwd.getpwnam(USER)
     os.chown(DATA, identity.pw_uid, identity.pw_gid)
-    LOGDIR.mkdir(parents=True, exist_ok=True)
-    os.chmod(LOGDIR, 0o700)
-    os.chown(LOGDIR, identity.pw_uid, identity.pw_gid)
+    prepare_log_directory(audit_public_read)
     (DATA / "secrets").mkdir(exist_ok=True)
     os.chmod(DATA / "secrets", 0o700)
     os.chown(DATA / "secrets", identity.pw_uid, identity.pw_gid)

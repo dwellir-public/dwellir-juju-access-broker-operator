@@ -153,7 +153,7 @@ class AccessBrokerCharm(ops.CharmBase):
                 {name: login_user for name, login_user, _, _ in credentials[1:]},
                 audit_public_read,
             )
-            workload.prepare_host()
+            workload.prepare_host(audit_public_read=audit_public_read)
             workload.set_private_host(
                 str(self.config["private-hostname"]), str(self.config["private-host-ip"])
             )

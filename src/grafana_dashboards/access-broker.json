@@ -210,6 +210,10 @@
         "defaults": {},
         "overrides": [
           {
+            "matcher": {"id": "byName", "options": "Occurred (UTC)"},
+            "properties": [{"id": "description", "value": "Original UTC time recorded by the broker, independent of Loki ingestion."}]
+          },
+          {
             "matcher": {
               "id": "byName",
               "options": "Controller"
@@ -326,7 +330,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "{juju_model_uuid=\"$juju_model_uuid\",juju_application=\"dwellir-juju-access-broker\",log_source=\"audit\"} | json | event=\"grant_verified\" | detail_model_name != \"\" | line_format `{\"controller\":{{ printf \"%q\" (or .detail_controller \"\") }},\"model\":{{ printf \"%q\" (or .detail_model_name \"\") }},\"recipient\":{{ printf \"%q\" (or .detail_juju_user \"\") }},\"granted_role\":{{ printf \"%q\" (or .detail_role \"\") }},\"lease_role\":{{ printf \"%q\" (or .detail_requested_role \"\") }},\"requested_by\":{{ printf \"%q\" (or .subject \"\") }},\"key_id\":{{ printf \"%q\" (or .key_id \"\") }},\"reason\":{{ printf \"%q\" (or .detail_reason \"\") }},\"lease_id\":{{ printf \"%q\" (or .lease_id \"\") }}}`",
+          "expr": "{juju_model_uuid=\"$juju_model_uuid\",juju_application=\"dwellir-juju-access-broker\",log_source=\"audit\"} | json | event=\"grant_verified\" | detail_model_name != \"\" | line_format `{\"occurred_at\":{{ printf \"%q\" (or .timestamp \"\") }},\"controller\":{{ printf \"%q\" (or .detail_controller \"\") }},\"model\":{{ printf \"%q\" (or .detail_model_name \"\") }},\"recipient\":{{ printf \"%q\" (or .detail_juju_user \"\") }},\"granted_role\":{{ printf \"%q\" (or .detail_role \"\") }},\"lease_role\":{{ printf \"%q\" (or .detail_requested_role \"\") }},\"requested_by\":{{ printf \"%q\" (or .subject \"\") }},\"key_id\":{{ printf \"%q\" (or .key_id \"\") }},\"reason\":{{ printf \"%q\" (or .detail_reason \"\") }},\"lease_id\":{{ printf \"%q\" (or .lease_id \"\") }}}`",
           "queryType": "range",
           "editorMode": "code",
           "maxLines": 200
@@ -342,6 +346,10 @@
           }
         },
         {
+          "id": "sortBy",
+          "options": {"fields": {}, "sort": [{"field": "occurred_at", "desc": true}]}
+        },
+        {
           "id": "organize",
           "options": {
             "excludeByName": {
@@ -350,7 +358,8 @@
               "labels": true,
               "ts": true,
               "tsNs": true,
-              "labelTypes": true
+              "labelTypes": true,
+              "Time": true
             },
             "includeByName": {},
             "indexByName": {
@@ -363,9 +372,10 @@
               "key_id": 7,
               "reason": 8,
               "lease_id": 9,
-              "Time": 0
+              "occurred_at": 0
             },
             "renameByName": {
+              "occurred_at": "Occurred (UTC)",
               "controller": "Controller",
               "model": "Model",
               "recipient": "Recipient",
@@ -398,6 +408,10 @@
       "fieldConfig": {
         "defaults": {},
         "overrides": [
+          {
+            "matcher": {"id": "byName", "options": "Occurred (UTC)"},
+            "properties": [{"id": "description", "value": "Original UTC time recorded by the broker, independent of Loki ingestion."}]
+          },
           {
             "matcher": {
               "id": "byName",
@@ -503,7 +517,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "{juju_model_uuid=\"$juju_model_uuid\",juju_application=\"dwellir-juju-access-broker\",log_source=\"audit\"} | json | event=\"lease_denied\" | line_format `{\"controller\":{{ printf \"%q\" (or .detail_controller \"\") }},\"model\":{{ printf \"%q\" (or .detail_model \"\") }},\"recipient\":{{ printf \"%q\" (or .detail_juju_user \"\") }},\"requested_role\":{{ printf \"%q\" (or .detail_role \"\") }},\"requested_by\":{{ printf \"%q\" (or .subject \"\") }},\"key_id\":{{ printf \"%q\" (or .key_id \"\") }},\"request_reason\":{{ printf \"%q\" (or .detail_request_reason \"\") }},\"denial_reason\":{{ printf \"%q\" (or .detail_reason \"\") }}}`",
+          "expr": "{juju_model_uuid=\"$juju_model_uuid\",juju_application=\"dwellir-juju-access-broker\",log_source=\"audit\"} | json | event=\"lease_denied\" | line_format `{\"occurred_at\":{{ printf \"%q\" (or .timestamp \"\") }},\"controller\":{{ printf \"%q\" (or .detail_controller \"\") }},\"model\":{{ printf \"%q\" (or .detail_model \"\") }},\"recipient\":{{ printf \"%q\" (or .detail_juju_user \"\") }},\"requested_role\":{{ printf \"%q\" (or .detail_role \"\") }},\"requested_by\":{{ printf \"%q\" (or .subject \"\") }},\"key_id\":{{ printf \"%q\" (or .key_id \"\") }},\"request_reason\":{{ printf \"%q\" (or .detail_request_reason \"\") }},\"denial_reason\":{{ printf \"%q\" (or .detail_reason \"\") }}}`",
           "queryType": "range",
           "editorMode": "code",
           "maxLines": 200
@@ -519,6 +533,10 @@
           }
         },
         {
+          "id": "sortBy",
+          "options": {"fields": {}, "sort": [{"field": "occurred_at", "desc": true}]}
+        },
+        {
           "id": "organize",
           "options": {
             "excludeByName": {
@@ -527,7 +545,8 @@
               "labels": true,
               "ts": true,
               "tsNs": true,
-              "labelTypes": true
+              "labelTypes": true,
+              "Time": true
             },
             "includeByName": {},
             "indexByName": {
@@ -539,9 +558,10 @@
               "key_id": 6,
               "request_reason": 7,
               "denial_reason": 8,
-              "Time": 0
+              "occurred_at": 0
             },
             "renameByName": {
+              "occurred_at": "Occurred (UTC)",
               "controller": "Controller",
               "model": "Model",
               "recipient": "Recipient",
@@ -558,6 +578,7 @@
     {
       "id": 6,
       "title": "Full audit log",
+      "description": "The JSON timestamp is the broker event time. Loki receipt time can differ after a collector replay.",
       "type": "logs",
       "datasource": {
         "type": "loki",
@@ -576,7 +597,7 @@
         "overrides": []
       },
       "options": {
-        "showTime": true,
+        "showTime": false,
         "showLabels": false,
         "enableLogDetails": true,
         "sortOrder": "Descending",
