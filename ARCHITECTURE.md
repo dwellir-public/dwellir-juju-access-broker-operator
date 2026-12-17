@@ -11,7 +11,10 @@ configuration, the charm writes the key atomically to
 The `access-broker` user owns this file with mode `0600`. The generated
 `[feedback.linear]` table contains only the file path and routing options.
 The broker reads the key for each submission, so rotation alone requires
-no restart. The charm removes the file when forwarding stops.
+no restart. When the configuration changes, the charm removes the key
+before replacing the configuration. It installs the new key after the
+restart so the previous endpoint cannot receive it. Reports stay local
+while the key is absent. The file stays absent when forwarding stops.
 
 Charm refresh does not restart the broker. It marks the workload pending until `apply-workload`. Changes to config or secret are validated and applied by the charm. The service has no reload interface, so a valid broker config change restarts it. The model must grant the controller secret to the application before installation completes.
 

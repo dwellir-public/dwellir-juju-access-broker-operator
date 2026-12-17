@@ -168,6 +168,10 @@ def test_feedback_secret_lifecycle(tmp_path, monkeypatch, caplog) -> None:
     assert key.read_text() == "first-value\n"
     assert key.stat().st_mode & 0o777 == 0o600
 
+    key.chmod(0o644)
+    state = ctx.run(ctx.on.config_changed(), state)
+    assert key.stat().st_mode & 0o777 == 0o600
+
     run.reset_mock()
     rotated = Secret(
         id=linear.id,
@@ -181,10 +185,31 @@ def test_feedback_secret_lifecycle(tmp_path, monkeypatch, caplog) -> None:
     assert "next-value" not in caplog.text
 
     run.side_effect = RuntimeError("Broker rejected candidate")
-    rejected = ctx.run(ctx.on.secret_changed(linear), replace(state, secrets=[auth, linear]))
+    rerouted = replace(
+        state,
+        config={**options, "feedback-linear-api-url": "https://linear.example.org/graphql"},
+        secrets=[auth, linear],
+    )
+    rejected = ctx.run(ctx.on.config_changed(), rerouted)
     assert isinstance(rejected.unit_status, BlockedStatus)
     assert key.read_text() == "next-value\n"
     assert config.read_text() == original
+    run.side_effect = None
+
+    workload.broker_cli.side_effect = RuntimeError("Database unavailable")
+    failed = ctx.run(ctx.on.config_changed(), rerouted)
+    assert isinstance(failed.unit_status, BlockedStatus)
+    assert not key.exists()
+
+    def check_restart(argv, **kwargs):
+        if argv[0] == "systemctl":
+            assert not key.exists()
+
+    workload.broker_cli.side_effect = None
+    run.side_effect = check_restart
+    state = ctx.run(ctx.on.config_changed(), failed)
+    run.assert_called_with(["systemctl", "restart", workload.SERVICE])
+    assert key.read_text() == "first-value\n"
     run.side_effect = None
 
     local = options.copy()

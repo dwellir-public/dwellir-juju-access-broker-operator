@@ -202,21 +202,23 @@ class AccessBrokerCharm(ops.CharmBase):
                 ],
                 user=workload.USER,
             )
-            # Validate first. The running broker reads the key on every submission.
-            if linear_key is not None:
-                workload.write_private(workload.LINEAR_KEY, linear_key + "\n")
+            # Neither process may read a key intended for the other endpoint.
+            if changed or linear_key is None:
+                workload.LINEAR_KEY.unlink(missing_ok=True)
             if changed:
                 candidate.replace(workload.CONFIG)
             else:
                 candidate.unlink()
-            if linear_key is None:
-                workload.LINEAR_KEY.unlink(missing_ok=True)
             workload.broker_cli("init-db")
             workload.ensure_operator_key(subject)
             workload.write_private(subject_file, subject + "\n")
             workload.install_unit(controller)
-            if changed or not workload.healthy(port):
+            # A missing key also covers retries after an interrupted config change.
+            needs_key = linear_key is not None and not workload.LINEAR_KEY.exists()
+            if changed or needs_key or not workload.healthy(port):
                 workload.run(["systemctl", "restart", workload.SERVICE])
+            if linear_key is not None:
+                workload.write_private(workload.LINEAR_KEY, linear_key + "\n")
             for _ in range(10):
                 if workload.healthy(port):
                     break
