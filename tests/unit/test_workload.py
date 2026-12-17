@@ -427,3 +427,45 @@ def test_operator_key_has_reserved_name(tmp_path, monkeypatch) -> None:
             str(tmp_path / "operator.token"),
         )
     ]
+
+
+def test_feedback_linear_routing() -> None:
+    options = {
+        "feedback-linear-team-id": "example-team",
+        "feedback-linear-project-id": "example-project",
+        "feedback-linear-assignee-id": "example-user",
+        "feedback-linear-state-id": "example-state",
+        "feedback-linear-label-ids": '["label-one", "label-two"]',
+        "feedback-linear-api-url": "http://127.0.0.1:8080/graphql",
+    }
+    feedback = tomllib.loads(workload.render_feedback(1000, options))["feedback"]
+    assert feedback["max_per_hour"] == 1000
+    assert feedback["linear"] == {
+        "api_key_file": str(workload.LINEAR_KEY),
+        "team_id": "example-team",
+        "project_id": "example-project",
+        "assignee_id": "example-user",
+        "state_id": "example-state",
+        "label_ids": ["label-one", "label-two"],
+        "api_url": "http://127.0.0.1:8080/graphql",
+    }
+    for option, value in (
+        ("team-id", ""),
+        ("project-id", "invalid id"),
+        ("label-ids", "label-one,label-two"),
+        ("label-ids", "[42]"),
+        ("api-url", "http://linear.example.org/graphql"),
+        ("api-url", "https://linear.example.org/graphql?query=1"),
+    ):
+        with pytest.raises(ValueError, match=f"feedback-linear-{option}"):
+            workload.render_feedback(20, {**options, f"feedback-linear-{option}": value})
+
+
+def test_feedback_rejects_invalid_limits_and_keys() -> None:
+    for limit in (0, 1001):
+        with pytest.raises(ValueError, match="feedback-max-per-hour"):
+            workload.render_feedback(limit)
+    for content in ({}, {"api-key": "  "}, {"api-key": "example\nsecond-line"}):
+        with pytest.raises(ValueError, match="api-key") as exc:
+            workload.linear_api_key(content)
+        assert "example" not in str(exc.value)
