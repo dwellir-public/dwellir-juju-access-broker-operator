@@ -44,27 +44,67 @@ APP=dwellir-juju-access-broker
 juju config -m "$MODEL" "$APP" linear-feedback-enabled=true
 ```
 
-To also create Linear issues, grant the application a separate Juju secret.
-Replace `SECRET_ID` with the ID from `juju add-secret` and `TEAM_UUID` with the
-destination team UUID. Keep the key in a private file.
+To also create Linear issues, create a dedicated personal API key in Linear:
+
+1. Open **Settings → Account → Security & Access → Personal API keys** at
+   [linear.app/settings/account/security](https://linear.app/settings/account/security).
+2. Select **Create and update issues** permission and restrict team access to
+   the destination team. The broker only calls `issueCreate`.
+3. Copy the key once. Keep it out of Git, Juju config, shell history, and logs.
+
+Set `MODEL` to the broker model and `TEAM_ID` to the destination Linear team
+UUID. This Bash example prompts for the key without putting it in shell history.
+The Juju snap cannot read files under hidden home directories such as
+`~/.config`, so it uses a temporary owner-only file directly under `$HOME`.
+The file is removed after Juju stores the key as a model-owned secret.
 
 ```bash
-juju add-secret -m "$MODEL" broker-linear api-key#file=/private/path/linear.key
-juju grant-secret -m "$MODEL" broker-linear "$APP"
-juju config -m "$MODEL" "$APP" linear-feedback-enabled=true \
-  linear-feedback-api-key-secret=SECRET_ID linear-feedback-team-id=TEAM_UUID
+(
+  set -e
+  MODEL=example-controller:operator/broker-host
+  APP=dwellir-juju-access-broker
+  TEAM_ID=REPLACE_WITH_LINEAR_TEAM_UUID
+  KEY_FILE=$(mktemp -p "$HOME" broker-linear.XXXXXX)
+  trap 'unlink "$KEY_FILE"' EXIT
+  read -r -s -p 'Linear API key: ' LINEAR_KEY
+  printf '\n'
+  test -n "$LINEAR_KEY"
+  printf '%s' "$LINEAR_KEY" > "$KEY_FILE"
+  unset LINEAR_KEY
+
+  SECRET_ID=$(juju add-secret -m "$MODEL" broker-linear "api-key#file=$KEY_FILE")
+  juju grant-secret -m "$MODEL" "$SECRET_ID" "$APP"
+  juju config -m "$MODEL" "$APP" \
+    linear-feedback-enabled=true \
+    linear-feedback-api-key-secret="$SECRET_ID" \
+    linear-feedback-team-id="$TEAM_ID"
+  juju run -m "$MODEL" "$APP/0" diagnose
+)
 ```
 
 The endpoint receives the API key and report text. Use a trusted HTTPS
 endpoint and allow outbound access from the unit. For local tests, HTTP
 works on `localhost` and `127.0.0.1`. Omit credentials, queries and fragments
-from the URL. If delivery fails, the report remains in SQLite.
+from the URL. If delivery fails, the report remains in SQLite. `diagnose`
+checks broker health; a `jab linear-feedback "test message"` call creates a
+real Linear issue and verifies delivery.
 
-To rotate the key, update the file and run the following command.
-The broker reads the new key on the next submission after reconciliation.
+To rotate the key, update the same Juju secret. The broker reads the new key
+on the next submission after reconciliation:
 
 ```bash
-juju update-secret -m "$MODEL" broker-linear api-key#file=/private/path/linear.key
+(
+  set -e
+  MODEL=example-controller:operator/broker-host
+  KEY_FILE=$(mktemp -p "$HOME" broker-linear.XXXXXX)
+  trap 'unlink "$KEY_FILE"' EXIT
+  read -r -s -p 'Replacement Linear API key: ' LINEAR_KEY
+  printf '\n'
+  test -n "$LINEAR_KEY"
+  printf '%s' "$LINEAR_KEY" > "$KEY_FILE"
+  unset LINEAR_KEY
+  juju update-secret -m "$MODEL" broker-linear "api-key#file=$KEY_FILE"
+)
 ```
 
 Reset the secret option to return to local storage only. Set
