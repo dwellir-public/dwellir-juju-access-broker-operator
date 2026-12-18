@@ -51,6 +51,42 @@ config:
       type: string
       default: ""
       description: Private HTTPS URL ending in /mcp for remote clients; empty uses loopback.
+    linear-feedback-enabled:
+      type: boolean
+      default: false
+      description: Enable submit_feedback and store reports in the broker database.
+    linear-feedback-max-per-hour:
+      type: int
+      default: 20
+      description: Maximum reports per broker API key in a rolling hour, from 1 to 1000.
+    linear-feedback-api-key-secret:
+      type: secret
+      default: ""
+      description: Juju secret ID with an api-key field. Empty keeps reports local only.
+    linear-feedback-team-id:
+      type: string
+      default: ""
+      description: Linear team UUID required when forwarding feedback to Linear.
+    linear-feedback-api-url:
+      type: string
+      default: ""
+      description: Optional Linear GraphQL endpoint. Empty uses https://api.linear.app/graphql.
+    linear-feedback-project-id:
+      type: string
+      default: ""
+      description: Optional Linear project UUID for new issues.
+    linear-feedback-assignee-id:
+      type: string
+      default: ""
+      description: Optional Linear user UUID for the issue assignee.
+    linear-feedback-label-ids:
+      type: string
+      default: "[]"
+      description: JSON array of Linear label UUIDs for new issues.
+    linear-feedback-state-id:
+      type: string
+      default: ""
+      description: Optional Linear workflow state UUID for new issues.
     workload-version:
       type: string
       default: ""

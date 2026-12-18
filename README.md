@@ -18,6 +18,64 @@
 The broker's generated `[server]` and `[controllers]` fields are documented in
 the [package configuration reference](https://github.com/dwellir-public/dwellir-juju-access-broker/blob/HEAD/CONFIGURATION.md).
 
+### Linear feedback
+
+Linear feedback is off by default. Use a broker release that supports
+`[linear_feedback]` before you enable it. Older releases reject the new table.
+
+| Option | Purpose |
+| --- | --- |
+| `linear-feedback-enabled` | Enable the `submit_feedback` MCP tool. Defaults to `false`. |
+| `linear-feedback-max-per-hour` | Limit reports per broker API key in a rolling hour. Accepts 1 to 1000. Defaults to 20. |
+| `linear-feedback-api-key-secret` | Juju secret ID with an `api-key` field. Leave unset for local storage only. |
+| `linear-feedback-team-id` | Linear team UUID. Required when you set the secret ID. |
+| `linear-feedback-api-url` | GraphQL endpoint. Defaults to `https://api.linear.app/graphql`. |
+| `linear-feedback-project-id` | Optional project UUID. |
+| `linear-feedback-assignee-id` | Optional user UUID for the assignee. |
+| `linear-feedback-label-ids` | JSON array of label UUIDs. Defaults to `[]`. |
+| `linear-feedback-state-id` | Optional workflow state UUID. |
+
+For local storage only, enable linear feedback with no Linear secret configured.
+The broker stores each report in its private SQLite database.
+
+```bash
+MODEL=example-controller:operator/broker-host
+APP=dwellir-juju-access-broker
+juju config -m "$MODEL" "$APP" linear-feedback-enabled=true
+```
+
+To also create Linear issues, grant the application a separate Juju secret.
+Replace `SECRET_ID` with the ID from `juju add-secret` and `TEAM_UUID` with the
+destination team UUID. Keep the key in a private file.
+
+```bash
+juju add-secret -m "$MODEL" broker-linear api-key#file=/private/path/linear.key
+juju grant-secret -m "$MODEL" broker-linear "$APP"
+juju config -m "$MODEL" "$APP" linear-feedback-enabled=true \
+  linear-feedback-api-key-secret=SECRET_ID linear-feedback-team-id=TEAM_UUID
+```
+
+The endpoint receives the API key and report text. Use a trusted HTTPS
+endpoint and allow outbound access from the unit. For local tests, HTTP
+works on `localhost` and `127.0.0.1`. Omit credentials, queries and fragments
+from the URL. If delivery fails, the report remains in SQLite.
+
+To rotate the key, update the file and run the following command.
+The broker reads the new key on the next submission after reconciliation.
+
+```bash
+juju update-secret -m "$MODEL" broker-linear api-key#file=/private/path/linear.key
+```
+
+Reset the secret option to return to local storage only. Set
+`linear-feedback-enabled=false` to disable the tool. Either change removes the
+unit's key file on successful reconciliation. Disabling the tool preserves
+the Linear options for the next time you enable it.
+
+```bash
+juju config -m "$MODEL" "$APP" --reset linear-feedback-api-key-secret
+```
+
 ## Observability
 
 Relate one `alloy-sub` subordinate to `machine-observability` and `juju-info`,

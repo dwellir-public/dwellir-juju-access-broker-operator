@@ -153,6 +153,16 @@ class AccessBrokerCharm(ops.CharmBase):
                 {name: login_user for name, login_user, _, _ in credentials[1:]},
                 audit_public_read,
             )
+            linear_key = None
+            if self.config["linear-feedback-enabled"]:
+                linear_secret = str(self.config.get("linear-feedback-api-key-secret") or "")
+                config += workload.render_linear_feedback(
+                    int(self.config["linear-feedback-max-per-hour"]),
+                    self.config if linear_secret else None,
+                )
+                if linear_secret:
+                    content = self.model.get_secret(id=linear_secret).get_content(refresh=True)
+                    linear_key = workload.linear_api_key(content)
             workload.prepare_host(audit_public_read=audit_public_read)
             workload.set_private_host(
                 str(self.config["private-hostname"]), str(self.config["private-host-ip"])
@@ -192,7 +202,12 @@ class AccessBrokerCharm(ops.CharmBase):
                 ],
                 user=workload.USER,
             )
+            # Neither process may read a key intended for the other endpoint.
+            if changed or linear_key is None:
+                workload.LINEAR_KEY.unlink(missing_ok=True)
+            restart_marker = workload.restart_marker()
             if changed:
+                workload.write_private(restart_marker, "")
                 candidate.replace(workload.CONFIG)
             else:
                 candidate.unlink()
@@ -200,8 +215,11 @@ class AccessBrokerCharm(ops.CharmBase):
             workload.ensure_operator_key(subject)
             workload.write_private(subject_file, subject + "\n")
             workload.install_unit(controller)
-            if changed or not workload.healthy(port):
+            if restart_marker.exists() or not workload.healthy(port):
                 workload.run(["systemctl", "restart", workload.SERVICE])
+            if linear_key is not None:
+                workload.write_private(workload.LINEAR_KEY, linear_key + "\n")
+            restart_marker.unlink(missing_ok=True)
             for _ in range(10):
                 if workload.healthy(port):
                     break
@@ -230,7 +248,9 @@ class AccessBrokerCharm(ops.CharmBase):
     def _on_update_status(self, _: ops.UpdateStatusEvent) -> None:
         if self._stored.pending_refresh:
             self.unit.status = ops.MaintenanceStatus("Charm refreshed; run apply-workload")
-        elif self._audit_public_read() != self._configured_audit_public_read():
+        elif workload.restart_marker().exists() or (
+            self._audit_public_read() != self._configured_audit_public_read()
+        ):
             self._reconcile()
         elif (
             not str(self.config["workload-version"]).strip()

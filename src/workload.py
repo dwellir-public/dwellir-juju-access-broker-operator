@@ -8,10 +8,12 @@ import os
 import pwd
 import re
 import shutil
+import stat
 import subprocess
 import tempfile
 import time
 import tomllib
+from collections.abc import Mapping
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
@@ -28,11 +30,13 @@ CONFIG = Path("/etc/dwellir-juju-access-broker/config.toml")
 DATA = Path("/var/lib/dwellir-juju-access-broker")
 LOGDIR = Path("/var/log/dwellir-juju-access-broker")
 TOKEN = DATA / "secrets/operator.token"
+LINEAR_KEY = DATA / "secrets/linear.api-key"
 JUJU_ROOT = Path("/home/access-broker/.local/share/juju")
 LEGACY_PROFILE = JUJU_ROOT / "broker"
 JUJU_BIN = Path("/snap/juju/current/bin/juju")
 UNIT = Path(f"/etc/systemd/system/{SERVICE}.service")
 NAME_RE = re.compile(r"[A-Za-z0-9_.@-]+\Z")
+LINEAR_ID_RE = re.compile(r"[A-Za-z0-9_-]{1,64}")
 PYPI_PROJECT_URL = "https://pypi.org/pypi/dwellir-juju-access-broker/json"
 HOSTS = Path("/etc/hosts")
 HOSTS_MARKER = "# dwellir-juju-access-broker private endpoint"
@@ -76,6 +80,11 @@ def source_marker() -> Path:
     return DATA / "installed-source"
 
 
+def restart_marker() -> Path:
+    """Track a configuration installed on disk but awaiting broker restart."""
+    return DATA / "restart-pending"
+
+
 def run(argv: list[str], *, input_text: str | None = None, user: str | None = None) -> str:
     """Run an argument vector without a shell or secret-bearing error text."""
     if user:
@@ -87,12 +96,17 @@ def run(argv: list[str], *, input_text: str | None = None, user: str | None = No
 
 
 def write_private(path: Path, content: str, *, owner: str = USER) -> bool:
-    """Atomically replace a private file only when its content changes."""
+    """Atomically replace a private file when content, owner or permissions differ."""
     path.parent.mkdir(parents=True, exist_ok=True)
     os.chmod(path.parent, 0o700)
     identity = pwd.getpwnam(owner)
     os.chown(path.parent, identity.pw_uid, identity.pw_gid)
-    if path.exists() and path.read_text() == content:
+    if (
+        path.exists()
+        and (info := path.lstat()).st_mode == (stat.S_IFREG | 0o600)
+        and info.st_uid == identity.pw_uid
+        and path.read_text() == content
+    ):
         return False
     fd, temp_name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
     temp = Path(temp_name)
@@ -171,6 +185,59 @@ def _toml_value(value: object) -> str:
     if isinstance(value, list) and all(isinstance(item, str) for item in value):
         return json.dumps(value)
     raise ValueError("Unsupported policy value")
+
+
+def linear_api_key(content: dict[str, str]) -> str:
+    """Read one nonempty header value without exposing the secret in errors."""
+    key = content.get("api-key", "").strip()
+    if not key or not key.isascii() or not key.isprintable():
+        raise ValueError("Linear secret needs a nonempty, single-line api-key")
+    return key
+
+
+def render_linear_feedback(max_per_hour: int, linear: Mapping[str, object] | None = None) -> str:
+    """Render enabled linear feedback with optional Linear routing from charm options."""
+    if not 1 <= max_per_hour <= 1000:
+        raise ValueError("linear-feedback-max-per-hour must be between 1 and 1000")
+    section = f"\n[linear_feedback]\nenabled = true\nmax_per_hour = {max_per_hour}\n"
+    if linear is None:
+        return section
+
+    section += f"api_key_file = {json.dumps(str(LINEAR_KEY))}\n"
+    for field in ("team", "project", "assignee", "state"):
+        option = f"linear-feedback-{field}-id"
+        value = str(linear[option]).strip()
+        if not value and field != "team":
+            continue
+        if not LINEAR_ID_RE.fullmatch(value):
+            raise ValueError(f"{option} must be a Linear identifier")
+        section += f"{field}_id = {json.dumps(value)}\n"
+    try:
+        labels = json.loads(str(linear["linear-feedback-label-ids"]))
+    except json.JSONDecodeError:
+        raise ValueError("linear-feedback-label-ids must be a JSON array") from None
+    if not isinstance(labels, list) or not all(
+        isinstance(label, str) and LINEAR_ID_RE.fullmatch(label) for label in labels
+    ):
+        raise ValueError("linear-feedback-label-ids must be an array of Linear identifiers")
+    section += f"label_ids = {json.dumps(labels)}\n"
+    url = str(linear["linear-feedback-api-url"]).strip()
+    if url:
+        parts = urlsplit(url)
+        if (
+            not parts.hostname
+            or parts.username
+            or parts.password
+            or parts.query
+            or parts.fragment
+            or not (
+                parts.scheme == "https"
+                or (parts.scheme == "http" and parts.hostname in {"localhost", "127.0.0.1"})
+            )
+        ):
+            raise ValueError("linear-feedback-api-url must use HTTPS or loopback HTTP")
+        section += f"api_url = {json.dumps(url)}\n"
+    return section
 
 
 def render_config(

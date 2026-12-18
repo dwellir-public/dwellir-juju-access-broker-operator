@@ -4,6 +4,25 @@ The charm installs the broker from PyPI into `/opt/dwellir-juju-access-broker/.v
 
 Each secret holds a minimal one-controller `controllers.yaml`, password and username. The first controller uses the existing config options; `additional-controller-auth-secrets` maps further aliases to secret IDs. Passwords are piped to `juju login` on stdin, with a different `JUJU_DATA` for each controller. The charm accepts only `[blacklist]` and `[[subjects]]` policy tables in config, adds its hosting model UUID to the deny list, generates the broker's server and controller settings, and binds MCP to `127.0.0.1`. The private operator token is generated on the unit and never enters Juju config, secrets, action parameters or results. Actions call the loopback MCP endpoint using that key. Each request action names one `recipient-user`; the broker checks that name against the subject's allow and deny lists, verifies exact controller login enrollment, and always protects its own login, Juju admin, and `everyone@external`. No SSH keys are managed in this version.
 
+The charm omits `[linear_feedback]` unless `linear-feedback-enabled` is true.
+A separate Juju secret (`linear-feedback-api-key-secret`) selects Linear
+forwarding. After the broker validates the candidate configuration, the charm
+writes the key atomically to
+`/var/lib/dwellir-juju-access-broker/secrets/linear.api-key`.
+The `access-broker` user owns this file with mode `0600`. The generated
+`[linear_feedback]` table contains only the file path and routing options.
+The broker reads the key for each submission, so rotation alone requires
+no restart. When the configuration changes, the charm removes the key
+before replacing the configuration. It installs the new key after the
+restart so the previous endpoint cannot receive it. Reports stay local
+while the key is absent. The file stays absent when forwarding stops.
+
+Before replacing the configuration, the charm sets a private
+`restart-pending` marker in the broker data directory. It clears the marker
+after the restart and any key installation. If setup fails, the next
+`update-status` retries the change even with a pinned broker version.
+A pending charm refresh still requires `apply-workload`.
+
 Charm refresh does not restart the broker. It marks the workload pending until `apply-workload`. Changes to config or secret are validated and applied by the charm. The service has no reload interface, so a valid broker config change restarts it. The model must grant the controller secret to the application before installation completes.
 
 An empty `workload-version` resolves PyPI's latest release at setup and on periodic `update-status` checks, no more than once an hour. An exact version holds that release until the config changes. The charm installs into a staged virtual environment, verifies the version, and swaps it into service. A failed health check restores the previous environment. PyPI installs require outbound HTTPS and resolve dependencies from the index. If a latest-version lookup fails, an already healthy broker stays running and the charm retries at a later check. The service has no public listener. A private HTTPS proxy may expose MCP with bearer authentication; public exposure is unsupported.
