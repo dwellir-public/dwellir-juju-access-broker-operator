@@ -87,7 +87,9 @@ endpoint and allow outbound access from the unit. For local tests, HTTP
 works on `localhost` and `127.0.0.1`. Omit credentials, queries and fragments
 from the URL. If delivery fails, the report remains in SQLite. `diagnose`
 checks broker health; a `jab linear-feedback "test message"` call creates a
-real Linear issue and verifies delivery.
+real Linear issue and verifies delivery. A create-only key rejects read-only
+GraphQL probes such as `viewer` with `Invalid scope: read required`; that is
+expected and does not test issue creation.
 
 To rotate the key, update the same Juju secret. The broker reads the new key
 on the next submission after reconciliation:
