@@ -15,7 +15,7 @@ dependencies = [
 unit = ["ops[testing]", "pytest>=8"]
 integration = ["jubilant>=1", "pytest>=8"]
 lint = ["ruff>=0.15"]
-dev = ["ops[testing]", "pytest>=8", "jubilant>=1", "ruff>=0.15", "tox>=4", "tox-uv>=1"]
+dev = ["ops[testing]", "pytest>=8", "jubilant>=1", "ruff>=0.15", "tox>=4.71.1", "tox-uv>=1"]
 
 [tool.ruff]
 line-length = 100
