@@ -3,6 +3,7 @@
 import json
 import os
 import pwd
+import re
 import tomllib
 from dataclasses import replace
 from pathlib import Path
@@ -238,3 +239,11 @@ def test_feedback_secret_lifecycle(tmp_path, monkeypatch, caplog) -> None:
     run.reset_mock()
     ctx.run(ctx.on.update_status(), state)
     run.assert_not_called()
+
+
+def test_release_publishes_every_platform() -> None:
+    """A platform without an upload step is built but never published, and nothing else fails."""
+    platforms = set(yaml.safe_load(Path("charmcraft.yaml").read_text())["platforms"])
+    workflow = Path(".github/workflows/release.yml").read_text()
+    uploaded = re.findall(r"charmcraft upload \S+_(ubuntu@[\d.]+)-amd64\.charm", workflow)
+    assert {f"{base}:amd64" for base in uploaded} == platforms

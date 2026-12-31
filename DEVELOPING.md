@@ -1,15 +1,15 @@
 # Development and validation
 
 Use Python 3.12+, `uv`, Charmcraft 4, and a Juju client. The charm targets
-Ubuntu 24.04 amd64. It installs the broker from PyPI over HTTPS. Set an exact
+Ubuntu 24.04 and 26.04 amd64. It installs the broker from PyPI over HTTPS. Set an exact
 `workload-version` in a lab to test a specific release; an empty value follows
 PyPI's latest release on hourly `update-status` checks. The broker runs the
 Juju binary from the installed snap directly under its own OS user; the snap
 launcher cannot run through `runuser` there.
 
-CI uploads the packed charm and `SHA256SUMS` for release review. The manual
+CI uploads one packed charm and `SHA256SUMS` per base for release review. The manual
 release workflow checks that the CI run passed for the same `main` commit,
-then publishes the charm to `latest/edge` without a workload resource.
+then publishes both charms to `latest/edge` without a workload resource.
 
 ```bash
 uv sync --locked --group dev

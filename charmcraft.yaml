@@ -6,9 +6,9 @@ description: |
   Runs the Dwellir Juju Access Broker with an isolated controller login.
   Controller credentials come from a Juju secret. Operator actions call the
   local broker through a policy-bound key without exposing that key.
-base: ubuntu@24.04
 platforms:
-  amd64:
+  ubuntu@24.04:amd64:
+  ubuntu@26.04:amd64:
 provides:
   machine-observability:
     interface: machine_observability

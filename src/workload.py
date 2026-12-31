@@ -34,6 +34,7 @@ LINEAR_KEY = DATA / "secrets/linear.api-key"
 JUJU_ROOT = Path("/home/access-broker/.local/share/juju")
 LEGACY_PROFILE = JUJU_ROOT / "broker"
 JUJU_BIN = Path("/snap/juju/current/bin/juju")
+SYSTEM_PYTHON = "/usr/bin/python3"
 UNIT = Path(f"/etc/systemd/system/{SERVICE}.service")
 NAME_RE = re.compile(r"[A-Za-z0-9_.@-]+\Z")
 LINEAR_ID_RE = re.compile(r"[A-Za-z0-9_-]{1,64}")
@@ -379,6 +380,14 @@ def prepare_log_directory(public_read: bool) -> None:
     os.chmod(LOGDIR, 0o755 if public_read else 0o700)  # noqa: S103 - Alloy traversal
 
 
+def check_system_python() -> None:
+    """Require the base's own Python to be new enough for the broker."""
+    try:
+        run([SYSTEM_PYTHON, "-c", "import sys; sys.exit(sys.version_info < (3, 12))"])
+    except (OSError, RuntimeError) as exc:
+        raise RuntimeError(f"Python 3.12 or newer is required at {SYSTEM_PYTHON}") from exc
+
+
 def prepare_host(*, audit_public_read: bool = False) -> None:
     """Install the runtime and create a private unprivileged service account."""
     try:
@@ -389,8 +398,7 @@ def prepare_host(*, audit_public_read: bool = False) -> None:
         run(["snap", "install", "juju", "--channel=3.6/stable"])
     if not JUJU_BIN.exists():
         raise RuntimeError("Juju binary is missing from the installed snap")
-    if not Path("/usr/bin/python3.12").exists():
-        raise RuntimeError("Ubuntu 24.04 Python 3.12 is required")
+    check_system_python()
     ROOT.mkdir(parents=True, exist_ok=True)
     os.chmod(ROOT, 0o755)  # noqa: S103 - service needs traversal to its private venv
     DATA.mkdir(parents=True, exist_ok=True)
@@ -406,8 +414,8 @@ def prepare_host(*, audit_public_read: bool = False) -> None:
     os.chown(JUJU_ROOT, identity.pw_uid, identity.pw_gid)
     if not (VENV / "bin/pip").exists():
         run(["apt-get", "update"])
-        run(["apt-get", "install", "-y", "python3.12-venv"])
-        run(["/usr/bin/python3.12", "-m", "venv", str(VENV)])
+        run(["apt-get", "install", "-y", "python3-venv"])
+        run([SYSTEM_PYTHON, "-m", "venv", str(VENV)])
 
 
 def relocate_venv_scripts(staged: Path) -> None:
@@ -433,7 +441,7 @@ def install_pypi(version: str, port: int, *, force: bool = False) -> bool:
         raise RuntimeError("Previous workload backup exists; inspect it before another upgrade")
     with tempfile.TemporaryDirectory(prefix=".venv-staging-", dir=ROOT) as temporary:
         staged = Path(temporary) / "venv"
-        run(["/usr/bin/python3.12", "-m", "venv", str(staged)])
+        run([SYSTEM_PYTHON, "-m", "venv", str(staged)])
         run(
             [
                 str(staged / "bin/pip"),
