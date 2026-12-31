@@ -146,7 +146,7 @@ audit stream.
 
 For an existing deployment, see [Add a controller](ADDING_CONTROLLERS.md).
 
-This Ubuntu 24.04 machine charm runs the
+This Ubuntu 24.04 and 26.04 machine charm runs the
 [Dwellir Juju Access Broker](https://github.com/dwellir-public/dwellir-juju-access-broker).
 It stores dedicated controller logins in private files, starts the broker on
 loopback, and exposes policy-bound Juju actions for model access leases.
@@ -182,7 +182,8 @@ all `admin/*` models and controller models. The `policy` option starts empty
 and must be supplied.
 
 ```bash
-juju deploy -m "$MODEL" ./dwellir-juju-access-broker_amd64.charm \
+juju deploy -m "$MODEL" ./dwellir-juju-access-broker_ubuntu@26.04-amd64.charm \
+  --base ubuntu@26.04 \
   --config controller-name=example-controller \
   --config controller-auth-secret=SECRET_ID \
   --config operator-subject=operator \

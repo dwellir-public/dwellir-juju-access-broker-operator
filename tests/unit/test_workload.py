@@ -310,7 +310,7 @@ def test_pypi_install_swaps_staged_venv(tmp_path, monkeypatch) -> None:
     monkeypatch.setattr(workload, "UNIT", tmp_path / "missing-unit")
 
     def fake_run(argv, **kwargs):
-        if argv[:3] == ["/usr/bin/python3.12", "-m", "venv"]:
+        if argv[:3] == [workload.SYSTEM_PYTHON, "-m", "venv"]:
             path = workload.Path(argv[3])
             path.mkdir()
             (path / "bin").mkdir()
@@ -349,7 +349,7 @@ def test_pypi_install_restores_old_venv_on_failed_health(tmp_path, monkeypatch) 
 
     def fake_run(argv, **kwargs):
         calls.append(argv)
-        if argv[:3] == ["/usr/bin/python3.12", "-m", "venv"]:
+        if argv[:3] == [workload.SYSTEM_PYTHON, "-m", "venv"]:
             path = workload.Path(argv[3])
             path.mkdir()
             (path / "bin").mkdir()
@@ -386,7 +386,7 @@ def test_pypi_install_accepts_running_service_with_degraded_reconciliation(
     monkeypatch.setattr(workload, "responsive", lambda port: True)
 
     def fake_run(argv, **kwargs):
-        if argv[:3] == ["/usr/bin/python3.12", "-m", "venv"]:
+        if argv[:3] == [workload.SYSTEM_PYTHON, "-m", "venv"]:
             path = workload.Path(argv[3])
             path.mkdir()
             (path / "bin").mkdir()
@@ -470,3 +470,20 @@ def test_linear_feedback_rejects_invalid_limits_and_keys() -> None:
         with pytest.raises(ValueError, match="api-key") as exc:
             workload.linear_api_key(content)
         assert "example" not in str(exc.value)
+
+
+@pytest.mark.parametrize("error", [FileNotFoundError(), RuntimeError("Command failed")])
+def test_missing_or_old_system_python_is_reported(monkeypatch, error) -> None:
+    def fake_run(argv, **kwargs):
+        raise error
+
+    monkeypatch.setattr(workload, "run", fake_run)
+    with pytest.raises(RuntimeError, match="Python 3.12 or newer is required"):
+        workload.check_system_python()
+
+
+def test_system_python_check_runs_the_base_interpreter(monkeypatch) -> None:
+    calls = []
+    monkeypatch.setattr(workload, "run", lambda argv, **kwargs: calls.append(argv))
+    workload.check_system_python()
+    assert calls[0][0] == "/usr/bin/python3"

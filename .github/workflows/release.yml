@@ -39,11 +39,22 @@ jobs:
         with:
           run-id: ${{ inputs.ci_run_id }}
           github-token: ${{ github.token }}
-          name: broker-charm
-          path: dist
+          name: broker-charm-24.04
+          path: dist/24.04
 
-      - name: Verify artifact checksums
-        working-directory: dist
+      - uses: actions/download-artifact@v7
+        with:
+          run-id: ${{ inputs.ci_run_id }}
+          github-token: ${{ github.token }}
+          name: broker-charm-26.04
+          path: dist/26.04
+
+      - name: Verify the 24.04 artifact checksums
+        working-directory: dist/24.04
+        run: sha256sum -c SHA256SUMS
+
+      - name: Verify the 26.04 artifact checksums
+        working-directory: dist/26.04
         run: sha256sum -c SHA256SUMS
 
       - name: Install Charmcraft
@@ -55,30 +66,41 @@ jobs:
         run: |
           set -euo pipefail
           test -n "$CHARMCRAFT_AUTH"
-          charmcraft upload dist/dwellir-juju-access-broker_amd64.charm \
-            --format=json > /tmp/charm-upload.json
-          charm_revision=$(jq -er '.revision' /tmp/charm-upload.json)
+          charmcraft upload dist/24.04/dwellir-juju-access-broker_ubuntu@24.04-amd64.charm \
+            --format=json > /tmp/charm-upload-24.json
+          charmcraft upload dist/26.04/dwellir-juju-access-broker_ubuntu@26.04-amd64.charm \
+            --format=json > /tmp/charm-upload-26.json
+          rev24=$(jq -er '.revision' /tmp/charm-upload-24.json)
+          rev26=$(jq -er '.revision' /tmp/charm-upload-26.json)
           charmcraft release dwellir-juju-access-broker \
-            --revision "$charm_revision" --channel latest/edge
+            --revision "$rev24" --channel latest/edge
+          charmcraft release dwellir-juju-access-broker \
+            --revision "$rev26" --channel latest/edge
           charmcraft status dwellir-juju-access-broker --format=json > /tmp/charm-status.json
-          python3 - "$charm_revision" <<'PY'
+          python3 - "$rev24" "$rev26" <<'PY'
           import json
           import sys
 
-          expected_charm = int(sys.argv[1])
+          expected = {'24.04': int(sys.argv[1]), '26.04': int(sys.argv[2])}
+          found = set()
           tracks = json.load(open('/tmp/charm-status.json', encoding='utf-8'))
           for track in tracks:
               for mapping in track['mappings']:
                   base = mapping['base']
-                  if (base['name'], base['channel'], base['architecture']) != ('ubuntu', '24.04', 'amd64'):
+                  if (base['name'], base['architecture']) != ('ubuntu', 'amd64'):
+                      continue
+                  if base['channel'] not in expected:
                       continue
                   for release in mapping['releases']:
                       if release['channel'] != 'latest/edge':
                           continue
+                      revision = expected[base['channel']]
                       assert release['status'] == 'open'
-                      assert release['revision'] == expected_charm
+                      assert release['revision'] == revision
                       assert not release['resources']
-                      print(f"latest/edge: charm revision {expected_charm}, no resource")
-                      sys.exit(0)
-          raise SystemExit('latest/edge mapping for ubuntu@24.04 amd64 was not found')
+                      print(f"latest/edge {base['channel']}: charm revision {revision}, no resource")
+                      found.add(base['channel'])
+          for channel in sorted(set(expected) - found):
+              print(f'latest/edge mapping for ubuntu@{channel} amd64 was not found', file=sys.stderr)
+          sys.exit(0 if found == set(expected) else 1)
           PY

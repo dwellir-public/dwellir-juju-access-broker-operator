@@ -9,29 +9,41 @@ permissions:
 jobs:
   lint-and-unit:
     runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        python: ["3.12", "3.14"]
+    env:
+      UV_PYTHON: ${{ matrix.python }}
     steps:
       - uses: actions/checkout@v5
       - uses: astral-sh/setup-uv@v7
         with:
           version: "0.13.14"
       - run: uv sync --locked --group dev
-      - run: uv run ruff check src tests
-      - run: uv run ruff format --check src tests
+      - if: matrix.python == '3.12'
+        run: uv run ruff check src tests
+      - if: matrix.python == '3.12'
+        run: uv run ruff format --check src tests
       - run: uv run pytest -q tests/unit
-      - run: uv export --locked --no-dev --no-emit-project --output-file /tmp/charm-requirements.txt > /dev/null
+      - if: matrix.python == '3.12'
+        run: uv export --locked --no-dev --no-emit-project --output-file /tmp/charm-requirements.txt > /dev/null
       # COSL depends on diskcache, but this charm imports only dashboard helpers;
       # no diskcache cache or pickle data is opened. No fixed diskcache release exists.
-      - run: uv tool run pip-audit --no-deps --ignore-vuln PYSEC-2026-2447 -r /tmp/charm-requirements.txt
+      - if: matrix.python == '3.12'
+        run: uv tool run pip-audit --no-deps --ignore-vuln PYSEC-2026-2447 -r /tmp/charm-requirements.txt
 
   pack:
-    runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        base: ["24.04", "26.04"]
+    runs-on: ubuntu-${{ matrix.base }}
     steps:
       - uses: actions/checkout@v5
       - run: sudo snap install charmcraft --classic
-      - run: sudo charmcraft pack --destructive-mode
+      - run: sudo charmcraft pack --destructive-mode --platform ubuntu@${{ matrix.base }}:amd64
       - run: mkdir -p dist && cp ./*.charm dist/
       - run: cd dist && sha256sum ./*.charm > SHA256SUMS
       - uses: actions/upload-artifact@v6
         with:
-          name: broker-charm
+          name: broker-charm-${{ matrix.base }}
           path: dist/
